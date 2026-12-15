@@ -81,8 +81,8 @@ const METHODS = {
 
 function mainKeyboard() {
   return new Keyboard()
-    .text("👤 إنشاء حساب").text("💳 شحن المحفظة").row()
-    .text("💸 سحب الرصيد").text("💰 رصيدي").row()
+    .text("👤 إنشاء حساب").text("💳 طلب شحن الموقع").row()
+    .text("💸 طلب سحب من الموقع").row()
     .text("🌐 إنشاء حساب بالموقع").text("📞 مراسلة الدعم").row()
     .text("🔗 ربط حساب الموقع").row()
     .text("🗑️ حذف الحساب")
@@ -97,7 +97,7 @@ function paymentKeyboard() {
     .resized();
 }
 
-function walletKeyboard() {
+function currencyKeyboard() {
   return new Keyboard()
     .text("الليرة السورية").text("الدولار").row()
     .text("🏠 القائمة الرئيسية")
