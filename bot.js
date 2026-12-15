@@ -45,6 +45,18 @@ if (fs.existsSync(DB_FILE)) {
   }
 }
 
+// Legacy schema guard: never start with an old "users" database as an empty "players" database.
+// The legacy account names and transaction records need an explicit, reviewed migration.
+if (db.users && typeof db.users === "object" && !Array.isArray(db.users) && Object.keys(db.users).length > 0) {
+  console.error("Legacy database detected (users). Startup stopped to prevent an empty player registry. Back up lion_database.json and run a reviewed migration before starting.");
+  process.exit(1);
+}
+
+if (!db.players || typeof db.players !== "object" || Array.isArray(db.players)) {
+  console.error("Invalid player database structure. Startup stopped to protect existing data.");
+  process.exit(1);
+}
+
 db.pendingInvites = db.pendingInvites || {};
 
 function saveDB() {
