@@ -40,7 +40,8 @@ if (fs.existsSync(DB_FILE)) {
   try {
     db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, "utf8")) };
   } catch (e) {
-    console.error("Database loading error:", e.message);
+    console.error("Database loading error. Refusing to start to protect existing player data:", e.message);
+    process.exit(1);
   }
 }
 
@@ -231,23 +232,16 @@ bot.command("id", async (ctx) => {
   await ctx.reply(`Telegram ID الخاص بك:\n${ctx.from.id}`);
 });
 
-// ================= BOTFATHER COMMANDS =================
+// ================= BOT COMMANDS =================
 
 bot.command("help", async (ctx) => {
-  await ctx.reply(
-    "🦅 ماسا إيغل بيت\\n\\n" +
-    "/account - حسابي ومعلومات العضوية\\n" +
-    "/deposit - طلب شحن حساب الموقع\\n" +
-    "/withdraw - طلب سحب من حساب الموقع\\n" +
-    "/support - التواصل مع الدعم",
-    { reply_markup: mainKeyboard() }
-  );
+  await ctx.reply("🦅 ماسا إيغل بيت\n\n/account - حسابي ومعلومات العضوية\n/deposit - طلب شحن حساب الموقع\n/withdraw - طلب سحب من حساب الموقع\n/support - التواصل مع الدعم", { reply_markup: mainKeyboard() });
 });
 
 bot.command("account", async (ctx) => {
   const player = getPlayer(ctx.from.id);
   if (!player) return ctx.reply("يجب إنشاء حساب أولاً.");
-  await ctx.reply(`👤 معلومات حسابك\\n\\nرقم حساب البوت: ${player.accountId}\\nاسم حساب الموقع: ${player.siteLink?.username || "غير مربوط"}\\nحالة الربط: ${player.siteLink?.status || "غير مربوط"}`, { reply_markup: mainKeyboard() });
+  await ctx.reply("👤 معلومات حسابك\n\nرقم حساب البوت: " + player.accountId + "\nاسم حساب الموقع: " + (player.siteLink?.username || "غير مربوط") + "\nحالة الربط: " + (player.siteLink?.status || "غير مربوط"), { reply_markup: mainKeyboard() });
 });
 
 bot.command("deposit", async (ctx) => {
@@ -440,13 +434,13 @@ bot.hears("🏠 القائمة الرئيسية", async (ctx) => {
 
 // ================= USER MESSAGES =================
 
-bot.on("message:text", async (ctx) => {
+bot.on("message:text", async (ctx, next) => {
   const id = String(ctx.from.id);
   const session = sessions.get(ctx.from.id);
   const player = getPlayer(id);
   const value = ctx.message.text.trim();
 
-  if (!session || value.startsWith("/")) return;
+  if (!session || value.startsWith("/")) return next();
 
   // Website account linking: username only, pending manual ownership verification.
   if (session.step === "site_link_username") {
@@ -469,58 +463,20 @@ bot.on("message:text", async (ctx) => {
     return;
   }
 
-  // Registration
+  // Registration: collect only a bot display name; never request a password.
   if (session.step === "register") {
-    if (db.players[id]) {
-      sessions.delete(ctx.from.id);
-      return ctx.reply("لديك حساب مسجل مسبقاً.");
-    }
-
-    if (value.length < 3 || value.length > 30) {
-      return ctx.reply("اسم اللاعب يجب أن يكون بين 3 و30 حرفاً.");
-    }
-
-    session.username = value;
-    session.step = "register_password";
-    return ctx.reply("أرسل كلمة المرور (من 6 إلى 64 حرفاً):", {
-      reply_markup: cancelKeyboard()
-    });
-  }
-
-  if (session.step === "register_password") {
-    if (value.length < 6 || value.length > 64) {
-      return ctx.reply("كلمة المرور يجب أن تكون بين 6 و64 حرفاً.");
-    }
-
-    if (db.players[id]) {
-      sessions.delete(ctx.from.id);
-      return ctx.reply("لديك حساب مسجل مسبقاً.");
-    }
-
-    const username = session.username;
-    const accountId = "LION-" + Math.floor(100000 + Math.random() * 900000);
-
-    db.players[id] = {
-      telegramId: id,
-      accountId,
-      username,
-      ownerId: (db.pendingInvites && db.pendingInvites[id]) || null,
-      createdAt: new Date().toISOString()
-    };
-
+    if (db.players[id]) { sessions.delete(ctx.from.id); return ctx.reply("لديك حساب مسجل مسبقاً."); }
+    if (value.length < 3 || value.length > 30) return ctx.reply("اسم اللاعب يجب أن يكون بين 3 و30 حرفاً.");
+    const username = value;
+    let accountId;
+    do { accountId = "LION-" + Math.floor(100000 + Math.random() * 900000); }
+    while (Object.values(db.players).some(p => p?.accountId === accountId));
+    db.players[id] = { telegramId: id, accountId, username, ownerId: (db.pendingInvites && db.pendingInvites[id]) || null, createdAt: new Date().toISOString() };
     delete db.pendingInvites[id];
     saveDB();
     sessions.delete(ctx.from.id);
-
-    await ctx.reply(
-      `🎉 تم إنشاء حسابك بنجاح!\n\nاسم اللاعب: ${username}\nرقم الحساب: ${accountId}\n\nلا تشارك كلمة المرور مع أي شخص.`,
-      { reply_markup: mainKeyboard() }
-    );
-
-    await notifyAdmin(
-      `👤 حساب بوت جديد\n\nاسم اللاعب: ${username}\nرقم الحساب: ${accountId}\nTelegram ID: ${id}`
-    );
-
+    await ctx.reply("🎉 تم إنشاء حساب البوت بنجاح!\n\nاسم اللاعب: " + username + "\nرقم الحساب: " + accountId + "\n\nإنشاء حساب الموقع وربطه يتمان بشكل منفصل.", { reply_markup: mainKeyboard() });
+    await notifyAdmin("👤 حساب بوت جديد\n\nاسم اللاعب: " + username + "\nرقم الحساب: " + accountId + "\nTelegram ID: " + id);
     return;
   }
 
@@ -636,6 +592,13 @@ async function createDeposit(ctx, session, proof) {
     return null;
   }
   proof = validation.value;
+
+  const duplicateReference = Object.values(db.deposits || {}).some(request => request.method === method.name && String(request.proof) === proof);
+  if (duplicateReference) {
+    sessions.delete(ctx.from.id);
+    await ctx.reply("رقم العملية مستخدم مسبقاً في طلب شحن آخر. راجع الإدارة إذا كان هناك خطأ.");
+    return null;
+  }
 
   const requestId = "DEP-" + (++db.counters.deposit);
 
@@ -860,6 +823,9 @@ bot.callbackQuery(/^link_ok:(\d+)$/, async (ctx) => {
   const id = ctx.match[1];
   const player = getPlayer(id);
   if (!player || player.siteLink?.status !== "pending") return ctx.answerCallbackQuery("طلب الربط غير متاح.");
+  const normalized = String(player.siteLink.username || "").toLowerCase();
+  const alreadyLinked = Object.entries(db.players).some(([otherId, other]) => otherId !== id && other?.siteLink?.status === "approved" && String(other.siteLink.username || "").toLowerCase() === normalized);
+  if (alreadyLinked) return ctx.answerCallbackQuery("اسم المستخدم مربوط بحساب آخر بالفعل.");
   player.siteLink.status = "approved";
   player.siteLink.reviewedAt = new Date().toISOString();
   player.siteLink.reviewedBy = String(ctx.from.id);
