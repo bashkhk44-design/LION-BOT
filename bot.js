@@ -423,7 +423,8 @@ bot.on("message:text", async (ctx) => {
 
   // Website account linking: username only, pending manual ownership verification.
   if (session.step === "site_link_username") {
-    if (value.length < 3 || value.length > 40 || /\\s/.test(value)) {
+    if (!player) { sessions.delete(ctx.from.id); return ctx.reply("أنشئ حساب البوت أولاً."); }
+    if (value.length < 3 || value.length > 40 || /\s/.test(value)) {
       return ctx.reply("اسم المستخدم يجب أن يكون من 3 إلى 40 خانة ومن دون مسافات.");
     }
     const normalized = value.toLowerCase();
@@ -435,7 +436,6 @@ bot.on("message:text", async (ctx) => {
     player.siteLink = { username: value, status: "pending", requestedAt: new Date().toISOString() };
     saveDB();
     sessions.delete(ctx.from.id);
-    const requestKey = `site_link:${id}`;
     const keyboard = new InlineKeyboard().text("✅ تأكيد الملكية", `link_ok:${id}`).text("❌ رفض الربط", `link_no:${id}`);
     await ctx.reply("تم استلام طلب ربط الحساب. سيبقى قيد المراجعة حتى تتحقق الإدارة من ملكيتك للحساب. لا يتم جلب رصيد الموقع أو تنفيذ عمليات عليه تلقائياً.", { reply_markup: mainKeyboard() });
     await notifyAdmin(`🔗 طلب ربط حساب موقع\n\nاسم المستخدم بالموقع: ${value}\nحساب البوت: ${player.accountId}\nTelegram ID: ${id}\nالحالة: قيد التحقق\n\nلا تعتمد الطلب قبل التحقق المستقل من ملكية الحساب.`, keyboard);
@@ -822,7 +822,7 @@ bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
 
 
 // ================= WEBSITE LINK ADMIN REVIEW =================
-bot.callbackQuery(/^link_ok:(\\d+)$/, async (ctx) => {
+bot.callbackQuery(/^link_ok:(\d+)$/, async (ctx) => {
   if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
   const id = ctx.match[1];
   const player = getPlayer(id);
@@ -836,7 +836,7 @@ bot.callbackQuery(/^link_ok:(\\d+)$/, async (ctx) => {
   return ctx.answerCallbackQuery("تم اعتماد الربط.");
 });
 
-bot.callbackQuery(/^link_no:(\\d+)$/, async (ctx) => {
+bot.callbackQuery(/^link_no:(\d+)$/, async (ctx) => {
   if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
   const id = ctx.match[1];
   const player = getPlayer(id);
