@@ -2,6 +2,7 @@
 const { Bot, Keyboard, InlineKeyboard } = require("grammy");
 const fs = require("fs");
 const path = require("path");
+const { validatePaymentReference } = require("./payment-reference");
 
 // ================= CONFIG =================
 
@@ -209,6 +210,52 @@ bot.callbackQuery("accept_terms", async (ctx) => {
 
 bot.command("id", async (ctx) => {
   await ctx.reply(`Telegram ID الخاص بك:\n${ctx.from.id}`);
+});
+
+// ================= BOTFATHER COMMANDS =================
+
+bot.command("help", async (ctx) => {
+  await ctx.reply(
+    "🦅 ماسا إيغل بيت\\n\\n" +
+    "/account - حسابي ومعلومات العضوية\\n" +
+    "/balance - عرض الأرصدة\\n" +
+    "/deposit - طلب شحن رصيد\\n" +
+    "/withdraw - طلب سحب رصيد\\n" +
+    "/support - التواصل مع الدعم",
+    { reply_markup: mainKeyboard() }
+  );
+});
+
+bot.command("account", async (ctx) => {
+  const player = getPlayer(ctx.from.id);
+  if (!player) return ctx.reply("يجب إنشاء حساب أولاً.");
+  await ctx.reply(`👤 معلومات حسابك\\n\\nرقم الحساب: ${player.accountId}`, { reply_markup: mainKeyboard() });
+});
+
+bot.command("balance", async (ctx) => {
+  const player = getPlayer(ctx.from.id);
+  if (!player) return ctx.reply("يجب إنشاء حساب أولاً.");
+  await ctx.reply(
+    `🦁 رصيدي\\n\\nرقم الحساب: ${player.accountId}\\n\\n` +
+    `💵 رصيد الليرة السورية:\\n${money(player.syp, "SYP")}\\n\\n` +
+    `💲 رصيد الدولار:\\n${money(player.usd, "USD")}`,
+    { reply_markup: mainKeyboard() }
+  );
+});
+
+bot.command("deposit", async (ctx) => {
+  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساباً أولاً حتى تستطيع الشحن.");
+  await ctx.reply("💳 اختر طريقة الشحن:", { reply_markup: paymentKeyboard() });
+});
+
+bot.command("withdraw", async (ctx) => {
+  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساباً أولاً حتى تستطيع السحب.");
+  await ctx.reply("💸 اختر المحفظة التي تريد السحب منها:", { reply_markup: walletKeyboard() });
+});
+
+bot.command("support", async (ctx) => {
+  sessions.set(ctx.from.id, { step: "support" });
+  await ctx.reply("📞 اكتب رسالتك للدعم وسنقوم بإيصالها للإدارة.", { reply_markup: cancelKeyboard() });
 });
 
 // ================= CREATE ACCOUNT =================
@@ -525,7 +572,11 @@ bot.on("message:text", async (ctx) => {
 
   // Deposit proof
   if (session.step === "deposit_proof") {
-    await createDeposit(ctx, session, value);
+    const validation = validatePaymentReference(session.method, value);
+    if (!validation.valid) {
+      return ctx.reply(`رقم العملية غير صحيح. أرسل ${validation.required} أرقام بالضبط، دون حروف أو رموز.`);
+    }
+    await createDeposit(ctx, session, validation.value);
     return;
   }
 
@@ -591,6 +642,26 @@ async function createDeposit(ctx, session, proof) {
   const player = getPlayer(id);
   const method = METHODS[session.method];
 
+  if (!player) {
+    sessions.delete(ctx.from.id);
+    await ctx.reply("يرجى إنشاء حساب أولاً.");
+    return null;
+  }
+  if (!method) {
+    await ctx.reply("طريقة الدفع غير صالحة. أعد اختيار طريقة الشحن.");
+    return null;
+  }
+
+  const photoProof = proof === "صورة إيصال مرفقة وتم إرسالها للإدارة.";
+  if (!photoProof) {
+    const validation = validatePaymentReference(session.method, proof);
+    if (!validation.valid) {
+      await ctx.reply(`رقم العملية غير صحيح. أرسل ${validation.required} أرقام بالضبط، دون حروف أو رموز.`);
+      return null;
+    }
+    proof = validation.value;
+  }
+
   const requestId = "DEP-" + (++db.counters.deposit);
 
   db.deposits[requestId] = {
@@ -632,6 +703,8 @@ async function createDeposit(ctx, session, proof) {
     `الإثبات: ${proof}`,
     keyboard
   );
+
+  return requestId;
 }
 
 // ================= WITHDRAWAL CREATION =================
@@ -848,6 +921,32 @@ bot.callbackQuery(/^link_no:(\d+)$/, async (ctx) => {
   await bot.api.sendMessage(Number(id), "❌ لم تتم الموافقة على طلب ربط الحساب. تواصل مع الدعم إذا كنت تعتقد أن هناك خطأ.");
   await ctx.editMessageText(`❌ تم رفض طلب ربط حساب الموقع: ${player.siteLink.username}`);
   return ctx.answerCallbackQuery("تم رفض الربط.");
+});
+
+// ================= DEPOSIT PHOTO RECEIPTS =================
+
+bot.on("message:photo", async (ctx) => {
+  const session = sessions.get(ctx.from.id);
+  if (!session || session.step !== "deposit_proof") return;
+
+  const player = getPlayer(String(ctx.from.id));
+  if (!player) {
+    sessions.delete(ctx.from.id);
+    return ctx.reply("يرجى إنشاء حساب أولاً.");
+  }
+
+  const photos = ctx.message.photo;
+  const photo = photos[photos.length - 1];
+  const requestId = await createDeposit(ctx, session, "صورة إيصال مرفقة وتم إرسالها للإدارة.");
+  if (!requestId) return;
+
+  await bot.api.sendPhoto(Number(ADMIN_ID), photo.file_id, {
+    caption:
+      `📷 إيصال شحن مرفق\\n` +
+      `رقم الطلب: ${requestId}\\n` +
+      `اللاعب: ${player.username}\\n` +
+      `الحساب: ${player.accountId}`
+  });
 });
 
 // ================= SUPPORT REPLIES =================
