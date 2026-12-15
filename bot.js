@@ -82,7 +82,8 @@ function mainKeyboard() {
   return new Keyboard()
     .text("👤 إنشاء حساب").text("💳 شحن المحفظة").row()
     .text("💸 سحب الرصيد").text("💰 رصيدي").row()
-    .text("🌐 موقع الألعاب").text("📞 مراسلة الدعم").row()
+    .text("🌐 إنشاء حساب بالموقع").text("📞 مراسلة الدعم").row()
+    .text("🔗 ربط حساب الموقع").row()
     .text("🗑️ حذف الحساب")
     .resized();
 }
@@ -379,11 +380,19 @@ bot.hears("📞 مراسلة الدعم", async (ctx) => {
 
 // ================= WEBSITE =================
 
-bot.hears("🌐 موقع الألعاب", async (ctx) => {
-  await ctx.reply(
-    `🌐 موقع LION GAMES:\n${WEBSITE_URL}`,
-    { reply_markup: mainKeyboard() }
-  );
+bot.hears("🌐 إنشاء حساب بالموقع", async (ctx) => {
+  const keyboard = new InlineKeyboard().url("فتح موقع الألعاب", WEBSITE_URL);
+  await ctx.reply("🌐 لإنشاء حساب جديد، افتح الموقع من الزر التالي.\n\nبعد إنشاء الحساب ارجع إلى البوت واختر «ربط حساب الموقع».\n\nلا ترسل كلمة مرور الموقع إلى البوت أو لأي شخص.", { reply_markup: keyboard });
+});
+
+// Website account linking: username only; never collect website passwords.
+bot.hears("🔗 ربط حساب الموقع", async (ctx) => {
+  const id = String(ctx.from.id);
+  const player = getPlayer(id);
+  if (!player) return ctx.reply("أنشئ حساب البوت أولاً حتى تتمكن من ربط حساب الموقع.");
+  if (player.siteLink?.status === "approved") return ctx.reply(`حساب موقعك مرتبط مسبقاً باسم المستخدم: ${player.siteLink.username}`);
+  sessions.set(ctx.from.id, { step: "site_link_username" });
+  return ctx.reply("أرسل اسم المستخدم في موقع الألعاب فقط.\nلا ترسل كلمة المرور أو رمز التحقق.", { reply_markup: cancelKeyboard() });
 });
 
 // ================= CANCEL =================
@@ -411,6 +420,27 @@ bot.on("message:text", async (ctx) => {
   const value = ctx.message.text.trim();
 
   if (!session || value.startsWith("/")) return;
+
+  // Website account linking: username only, pending manual ownership verification.
+  if (session.step === "site_link_username") {
+    if (value.length < 3 || value.length > 40 || /\\s/.test(value)) {
+      return ctx.reply("اسم المستخدم يجب أن يكون من 3 إلى 40 خانة ومن دون مسافات.");
+    }
+    const normalized = value.toLowerCase();
+    const duplicate = Object.entries(db.players).some(([playerId, p]) =>
+      playerId !== id && p.siteLink?.username?.toLowerCase() === normalized && p.siteLink.status !== "rejected"
+    );
+    if (duplicate) return ctx.reply("اسم المستخدم هذا مرتبط أو قيد المراجعة لحساب آخر.");
+    if (player.siteLink?.status === "pending") return ctx.reply("لديك طلب ربط قيد المراجعة بالفعل.");
+    player.siteLink = { username: value, status: "pending", requestedAt: new Date().toISOString() };
+    saveDB();
+    sessions.delete(ctx.from.id);
+    const requestKey = `site_link:${id}`;
+    const keyboard = new InlineKeyboard().text("✅ تأكيد الملكية", `link_ok:${id}`).text("❌ رفض الربط", `link_no:${id}`);
+    await ctx.reply("تم استلام طلب ربط الحساب. سيبقى قيد المراجعة حتى تتحقق الإدارة من ملكيتك للحساب. لا يتم جلب رصيد الموقع أو تنفيذ عمليات عليه تلقائياً.", { reply_markup: mainKeyboard() });
+    await notifyAdmin(`🔗 طلب ربط حساب موقع\n\nاسم المستخدم بالموقع: ${value}\nحساب البوت: ${player.accountId}\nTelegram ID: ${id}\nالحالة: قيد التحقق\n\nلا تعتمد الطلب قبل التحقق المستقل من ملكية الحساب.`, keyboard);
+    return;
+  }
 
   // Registration
   if (session.step === "register") {
@@ -458,12 +488,12 @@ bot.on("message:text", async (ctx) => {
     sessions.delete(ctx.from.id);
 
     await ctx.reply(
-      `🎉 تم إنشاء حسابك بنجاح!\n\nاسم اللاعب: ${username}\nكلمة المرور: ${value}`,
+      `🎉 تم إنشاء حسابك بنجاح!\n\nاسم اللاعب: ${username}\nرقم الحساب: ${accountId}\n\nلا تشارك كلمة المرور مع أي شخص.`,
       { reply_markup: mainKeyboard() }
     );
 
     await notifyAdmin(
-      `👤 حساب جديد\n\nاسم اللاعب: ${username}\nكلمة المرور: ${value}`
+      `👤 حساب بوت جديد\n\nاسم اللاعب: ${username}\nرقم الحساب: ${accountId}\nTelegram ID: ${id}`
     );
 
     return;
@@ -788,6 +818,36 @@ bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
   );
 
   await ctx.answerCallbackQuery("تم رفض السحب وإعادة الرصيد.");
+});
+
+
+// ================= WEBSITE LINK ADMIN REVIEW =================
+bot.callbackQuery(/^link_ok:(\\d+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const id = ctx.match[1];
+  const player = getPlayer(id);
+  if (!player || player.siteLink?.status !== "pending") return ctx.answerCallbackQuery("طلب الربط غير متاح.");
+  player.siteLink.status = "approved";
+  player.siteLink.reviewedAt = new Date().toISOString();
+  player.siteLink.reviewedBy = String(ctx.from.id);
+  saveDB();
+  await bot.api.sendMessage(Number(id), "✅ تمت الموافقة على ربط اسم المستخدم بحساب البوت. هذا لا يزامن رصيد الموقع ولا ينفذ عمليات مالية داخله.");
+  await ctx.editMessageText(`✅ تمت الموافقة على ربط حساب الموقع: ${player.siteLink.username}`);
+  return ctx.answerCallbackQuery("تم اعتماد الربط.");
+});
+
+bot.callbackQuery(/^link_no:(\\d+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const id = ctx.match[1];
+  const player = getPlayer(id);
+  if (!player || player.siteLink?.status !== "pending") return ctx.answerCallbackQuery("طلب الربط غير متاح.");
+  player.siteLink.status = "rejected";
+  player.siteLink.reviewedAt = new Date().toISOString();
+  player.siteLink.reviewedBy = String(ctx.from.id);
+  saveDB();
+  await bot.api.sendMessage(Number(id), "❌ لم تتم الموافقة على طلب ربط الحساب. تواصل مع الدعم إذا كنت تعتقد أن هناك خطأ.");
+  await ctx.editMessageText(`❌ تم رفض طلب ربط حساب الموقع: ${player.siteLink.username}`);
+  return ctx.answerCallbackQuery("تم رفض الربط.");
 });
 
 // ================= SUPPORT REPLIES =================
