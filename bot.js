@@ -52,6 +52,20 @@ function saveDB() {
   fs.renameSync(temp, DB_FILE);
 }
 
+// Remove legacy virtual wallet fields; the bot stores requests, not player balances.
+let removedLegacyBalances = false;
+for (const player of Object.values(db.players || {})) {
+  if (Object.prototype.hasOwnProperty.call(player, "syp")) {
+    delete player.syp;
+    removedLegacyBalances = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(player, "usd")) {
+    delete player.usd;
+    removedLegacyBalances = true;
+  }
+}
+if (removedLegacyBalances) saveDB();
+
 const sessions = new Map();
 
 const METHODS = {
