@@ -564,7 +564,7 @@ bot.on("message:text", async (ctx) => {
     const method = METHODS[session.method];
 
     await ctx.reply(
-      `المبلغ: ${money(amount, method.currency)}\n\nأرسل صورة الإيصال أو رقم العملية الآن.`,
+      `المبلغ: ${money(amount, method.currency)}\n\nأرسل رقم العملية فقط.\nشام كاش: 9 أرقام.\nسيرياتيل كاش: 12 رقماً.`,
       { reply_markup: cancelKeyboard() }
     );
     return;
@@ -652,15 +652,12 @@ async function createDeposit(ctx, session, proof) {
     return null;
   }
 
-  const photoProof = proof === "صورة إيصال مرفقة وتم إرسالها للإدارة.";
-  if (!photoProof) {
-    const validation = validatePaymentReference(session.method, proof);
-    if (!validation.valid) {
-      await ctx.reply(`رقم العملية غير صحيح. أرسل ${validation.required} أرقام بالضبط، دون حروف أو رموز.`);
-      return null;
-    }
-    proof = validation.value;
+  const validation = validatePaymentReference(session.method, proof);
+  if (!validation.valid) {
+    await ctx.reply(`رقم العملية غير صحيح. أرسل ${validation.required} أرقام بالضبط، دون حروف أو رموز.`);
+    return null;
   }
+  proof = validation.value;
 
   const requestId = "DEP-" + (++db.counters.deposit);
 
@@ -921,32 +918,6 @@ bot.callbackQuery(/^link_no:(\d+)$/, async (ctx) => {
   await bot.api.sendMessage(Number(id), "❌ لم تتم الموافقة على طلب ربط الحساب. تواصل مع الدعم إذا كنت تعتقد أن هناك خطأ.");
   await ctx.editMessageText(`❌ تم رفض طلب ربط حساب الموقع: ${player.siteLink.username}`);
   return ctx.answerCallbackQuery("تم رفض الربط.");
-});
-
-// ================= DEPOSIT PHOTO RECEIPTS =================
-
-bot.on("message:photo", async (ctx) => {
-  const session = sessions.get(ctx.from.id);
-  if (!session || session.step !== "deposit_proof") return;
-
-  const player = getPlayer(String(ctx.from.id));
-  if (!player) {
-    sessions.delete(ctx.from.id);
-    return ctx.reply("يرجى إنشاء حساب أولاً.");
-  }
-
-  const photos = ctx.message.photo;
-  const photo = photos[photos.length - 1];
-  const requestId = await createDeposit(ctx, session, "صورة إيصال مرفقة وتم إرسالها للإدارة.");
-  if (!requestId) return;
-
-  await bot.api.sendPhoto(Number(ADMIN_ID), photo.file_id, {
-    caption:
-      `📷 إيصال شحن مرفق\\n` +
-      `رقم الطلب: ${requestId}\\n` +
-      `اللاعب: ${player.username}\\n` +
-      `الحساب: ${player.accountId}`
-  });
 });
 
 // ================= SUPPORT REPLIES =================
