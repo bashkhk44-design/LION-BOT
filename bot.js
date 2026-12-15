@@ -118,6 +118,11 @@ function getAccountId(id) {
   return getPlayer(id)?.accountId || "غير مسجل";
 }
 
+function hasApprovedSiteAccount(id) {
+  const player = getPlayer(id);
+  return player?.siteLink?.status === "approved" && Boolean(player.siteLink.username);
+}
+
 function money(amount, currency) {
   return currency === "SYP"
     ? `${amount.toLocaleString("en-US")} ل.س`
@@ -218,9 +223,8 @@ bot.command("help", async (ctx) => {
   await ctx.reply(
     "🦅 ماسا إيغل بيت\\n\\n" +
     "/account - حسابي ومعلومات العضوية\\n" +
-    "/balance - عرض الأرصدة\\n" +
-    "/deposit - طلب شحن رصيد\\n" +
-    "/withdraw - طلب سحب رصيد\\n" +
+    "/deposit - طلب شحن حساب الموقع\\n" +
+    "/withdraw - طلب سحب من حساب الموقع\\n" +
     "/support - التواصل مع الدعم",
     { reply_markup: mainKeyboard() }
   );
@@ -232,25 +236,16 @@ bot.command("account", async (ctx) => {
   await ctx.reply(`👤 معلومات حسابك\\n\\nرقم الحساب: ${player.accountId}`, { reply_markup: mainKeyboard() });
 });
 
-bot.command("balance", async (ctx) => {
-  const player = getPlayer(ctx.from.id);
-  if (!player) return ctx.reply("يجب إنشاء حساب أولاً.");
-  await ctx.reply(
-    `🦁 رصيدي\\n\\nرقم الحساب: ${player.accountId}\\n\\n` +
-    `💵 رصيد الليرة السورية:\\n${money(player.syp, "SYP")}\\n\\n` +
-    `💲 رصيد الدولار:\\n${money(player.usd, "USD")}`,
-    { reply_markup: mainKeyboard() }
-  );
-});
-
 bot.command("deposit", async (ctx) => {
-  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساباً أولاً حتى تستطيع الشحن.");
-  await ctx.reply("💳 اختر طريقة الشحن:", { reply_markup: paymentKeyboard() });
+  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
+  await ctx.reply("💳 اختر طريقة شحن حساب الموقع:", { reply_markup: paymentKeyboard() });
 });
 
 bot.command("withdraw", async (ctx) => {
-  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساباً أولاً حتى تستطيع السحب.");
-  await ctx.reply("💸 اختر المحفظة التي تريد السحب منها:", { reply_markup: walletKeyboard() });
+  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
+  await ctx.reply("💸 اختر عملة طلب السحب من حساب الموقع:", { reply_markup: currencyKeyboard() });
 });
 
 bot.command("support", async (ctx) => {
@@ -314,35 +309,12 @@ bot.hears("❌ إلغاء الحذف", async ctx => {
   return ctx.reply("تم إلغاء الحذف.", { reply_markup: mainKeyboard() });
 });
 
-// ================= BALANCE =================
-
-bot.hears("💰 رصيدي", async (ctx) => {
-  const player = getPlayer(ctx.from.id);
-
-  if (!player) {
-    return ctx.reply("يجب إنشاء حساب أولاً.");
-  }
-
-  await ctx.reply(
-    `🦁 LION GAMES - رصيدي\n\n` +
-    `رقم الحساب: ${player.accountId}\n\n` +
-    `💵 رصيد الليرة السورية:\n${money(player.syp, "SYP")}\n\n` +
-    `💲 رصيد الدولار:\n${money(player.usd, "USD")}`,
-    { reply_markup: mainKeyboard() }
-  );
-});
-
 // ================= DEPOSIT =================
 
-bot.hears("💳 شحن المحفظة", async (ctx) => {
-  if (!getPlayer(ctx.from.id)) {
-    return ctx.reply("أنشئ حساباً أولاً حتى تستطيع الشحن.");
-  }
-
-  await ctx.reply(
-    "💳 اختر طريقة الشحن:",
-    { reply_markup: paymentKeyboard() }
-  );
+bot.hears("💳 طلب شحن الموقع", async (ctx) => {
+  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
+  await ctx.reply("💳 اختر طريقة شحن حساب الموقع:", { reply_markup: paymentKeyboard() });
 });
 
 bot.hears(
@@ -357,9 +329,8 @@ bot.hears(
 
     const method = METHODS[choices[ctx.message.text]];
 
-    if (!getPlayer(ctx.from.id)) {
-      return ctx.reply("أنشئ حساباً أولاً.");
-    }
+    if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
+    if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
 
     if (!method.address) {
       return ctx.reply(
@@ -385,15 +356,10 @@ bot.hears(
 
 // ================= WITHDRAW =================
 
-bot.hears("💸 سحب الرصيد", async (ctx) => {
-  if (!getPlayer(ctx.from.id)) {
-    return ctx.reply("أنشئ حساباً أولاً.");
-  }
-
-  await ctx.reply(
-    "💸 اختر المحفظة التي تريد السحب منها:",
-    { reply_markup: walletKeyboard() }
-  );
+bot.hears("💸 طلب سحب من الموقع", async (ctx) => {
+  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
+  await ctx.reply("💸 اختر عملة طلب السحب من حساب الموقع:", { reply_markup: currencyKeyboard() });
 });
 
 bot.hears(["الليرة السورية", "الدولار"], async (ctx) => {
@@ -642,9 +608,9 @@ async function createDeposit(ctx, session, proof) {
   const player = getPlayer(id);
   const method = METHODS[session.method];
 
-  if (!player) {
+  if (!player || !hasApprovedSiteAccount(id)) {
     sessions.delete(ctx.from.id);
-    await ctx.reply("يرجى إنشاء حساب أولاً.");
+    await ctx.reply("يجب ربط حساب الموقع والحصول على موافقة الإدارة أولاً.");
     return null;
   }
   if (!method) {
@@ -665,6 +631,7 @@ async function createDeposit(ctx, session, proof) {
     id: requestId,
     telegramId: id,
     accountId: player.accountId,
+    siteUsername: player.siteLink.username,
     ownerId: player.ownerId || null,
     amount: session.amount,
     currency: method.currency,
@@ -678,14 +645,14 @@ async function createDeposit(ctx, session, proof) {
   sessions.delete(ctx.from.id);
 
   const keyboard = new InlineKeyboard()
-    .text("✅ قبول الشحن", `dep_ok:${requestId}`)
+    .text("✅ تم تنفيذ الشحن على الموقع", `dep_ok:${requestId}`)
     .text("❌ رفض الشحن", `dep_no:${requestId}`);
 
   await ctx.reply(
     `تم استلام طلب الشحن.\n\nرقم الطلب: ${requestId}\n` +
     `المبلغ: ${money(session.amount, method.currency)}\n` +
     `الحالة: قيد المراجعة.\n\n` +
-    `سيتم إضافة الرصيد بعد التحقق من وصول الحوالة.`,
+    `سيتم إشعارك بعد تنفيذ الشحن على حسابك في الموقع.`,
     { reply_markup: mainKeyboard() }
   );
 
@@ -693,7 +660,8 @@ async function createDeposit(ctx, session, proof) {
     `💳 طلب شحن جديد\n\n` +
     `رقم الطلب: ${requestId}\n` +
     `اللاعب: ${player.username}\n` +
-    `الحساب: ${player.accountId}\n` +
+    `حساب الموقع: ${player.siteLink.username}\n` +
+    `الحساب الداخلي: ${player.accountId}\n` +
     `Telegram ID: ${id}\n` +
     `الطريقة: ${method.name}\n` +
     `المبلغ: ${money(session.amount, method.currency)}\n` +
@@ -715,22 +683,18 @@ async function createWithdrawal(ctx, session, address) {
   const net = session.net;
   const currency = session.currency;
 
-  const balanceKey = currency === "SYP" ? "syp" : "usd";
-
-  if (player[balanceKey] < amount) {
+  if (!player || !hasApprovedSiteAccount(id)) {
     sessions.delete(ctx.from.id);
-    return ctx.reply("رصيدك لم يعد كافياً لهذا الطلب.");
+    return ctx.reply("حساب الموقع غير مربوط أو لم تتم الموافقة عليه.");
   }
 
   const requestId = "WDR-" + (++db.counters.withdrawal);
-
-  // Reserve the complete requested amount.
-  player[balanceKey] -= amount;
 
   db.withdrawals[requestId] = {
     id: requestId,
     telegramId: id,
     accountId: player.accountId,
+    siteUsername: player.siteLink.username,
     ownerId: player.ownerId || null,
     amount,
     fee,
@@ -745,8 +709,8 @@ async function createWithdrawal(ctx, session, address) {
   sessions.delete(ctx.from.id);
 
   const keyboard = new InlineKeyboard()
-    .text("✅ تم التحويل", `wd_ok:${requestId}`)
-    .text("❌ رفض وإعادة الرصيد", `wd_no:${requestId}`);
+    .text("✅ تم تنفيذ السحب على الموقع", `wd_ok:${requestId}`)
+    .text("❌ رفض الطلب", `wd_no:${requestId}`);
 
   await ctx.reply(
     `📋 تم استلام طلب السحب.\n\n` +
@@ -762,7 +726,8 @@ async function createWithdrawal(ctx, session, address) {
     `💸 طلب سحب جديد\n\n` +
     `رقم الطلب: ${requestId}\n` +
     `اللاعب: ${player.username}\n` +
-    `الحساب: ${player.accountId}\n` +
+    `حساب الموقع: ${player.siteLink.username}\n` +
+    `الحساب الداخلي: ${player.accountId}\n` +
     `Telegram ID: ${id}\n` +
     `المبلغ: ${money(amount, currency)}\n` +
     `العمولة: ${money(fee, currency)}\n` +
@@ -783,14 +748,7 @@ bot.callbackQuery(/^dep_ok:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
   }
 
-  const player = getPlayer(request.telegramId);
-
-  if (!player) return ctx.answerCallbackQuery("اللاعب غير موجود.");
-
-  const key = request.currency === "SYP" ? "syp" : "usd";
-
-  player[key] += request.amount;
-  request.status = "approved";
+  request.status = "completed";
   request.processedAt = new Date().toISOString();
 
   saveDB();
@@ -799,11 +757,11 @@ bot.callbackQuery(/^dep_ok:(.+)$/, async (ctx) => {
     Number(request.telegramId),
     `✅ تم تأكيد الشحن بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
-    `المبلغ المضاف: ${money(request.amount, request.currency)}`
+    `المبلغ الذي أكدت الإدارة شحنه على الموقع: ${money(request.amount, request.currency)}`
   );
 
   await ctx.editMessageText(
-    `✅ تمت الموافقة على طلب الشحن ${request.id}\nتمت إضافة الرصيد.`
+    `✅ تم تأكيد تنفيذ الشحن على الموقع للطلب ${request.id}.`
   );
 
   await ctx.answerCallbackQuery("تم قبول الشحن.");
@@ -839,7 +797,7 @@ bot.callbackQuery(/^wd_ok:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح.");
   }
 
-  request.status = "paid";
+  request.status = "completed";
   request.processedAt = new Date().toISOString();
 
   saveDB();
@@ -848,12 +806,12 @@ bot.callbackQuery(/^wd_ok:(.+)$/, async (ctx) => {
     Number(request.telegramId),
     `✅ تم تحويل المبلغ بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
-    `المبلغ الأصلي: ${money(request.amount, request.currency)}\n` +
+    `المبلغ المطلوب: ${money(request.amount, request.currency)}\n` +
     `عمولة السحب 10%: ${money(request.fee, request.currency)}\n` +
-    `المبلغ المحول إليك: ${money(request.net, request.currency)}`
+    `المبلغ الصافي الذي أكدت الإدارة تحويله: ${money(request.net, request.currency)}`
   );
 
-  await ctx.editMessageText(`✅ تم تأكيد تحويل طلب السحب ${request.id}`);
+  await ctx.editMessageText(`✅ تم تأكيد تنفيذ السحب على الموقع للطلب ${request.id}.`);
   await ctx.answerCallbackQuery("تم تأكيد التحويل.");
 });
 
@@ -866,13 +824,6 @@ bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح.");
   }
 
-  const player = getPlayer(request.telegramId);
-
-  if (player) {
-    const key = request.currency === "SYP" ? "syp" : "usd";
-    player[key] += request.amount;
-  }
-
   request.status = "rejected";
   request.processedAt = new Date().toISOString();
 
@@ -880,14 +831,14 @@ bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
 
   await bot.api.sendMessage(
     Number(request.telegramId),
-    `❌ تم رفض طلب السحب.\nرقم الطلب: ${request.id}\nتمت إعادة المبلغ إلى رصيدك.`
+    `❌ تم رفض طلب السحب من الموقع.\nرقم الطلب: ${request.id}\nيرجى مراجعة الإدارة.`
   );
 
   await ctx.editMessageText(
-    `❌ تم رفض طلب السحب ${request.id} وإعادة الرصيد.`
+    `❌ تم رفض طلب السحب ${request.id}.`
   );
 
-  await ctx.answerCallbackQuery("تم رفض السحب وإعادة الرصيد.");
+  await ctx.answerCallbackQuery("تم رفض الطلب.");
 });
 
 
