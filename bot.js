@@ -233,7 +233,7 @@ bot.command("help", async (ctx) => {
 bot.command("account", async (ctx) => {
   const player = getPlayer(ctx.from.id);
   if (!player) return ctx.reply("يجب إنشاء حساب أولاً.");
-  await ctx.reply(`👤 معلومات حسابك\\n\\nرقم الحساب: ${player.accountId}`, { reply_markup: mainKeyboard() });
+  await ctx.reply(`👤 معلومات حسابك\\n\\nرقم حساب البوت: ${player.accountId}\\nاسم حساب الموقع: ${player.siteLink?.username || "غير مربوط"}\\nحالة الربط: ${player.siteLink?.status || "غير مربوط"}`, { reply_markup: mainKeyboard() });
 });
 
 bot.command("deposit", async (ctx) => {
@@ -491,8 +491,6 @@ bot.on("message:text", async (ctx) => {
       accountId,
       username,
       ownerId: (db.pendingInvites && db.pendingInvites[id]) || null,
-      syp: 0,
-      usd: 0,
       createdAt: new Date().toISOString()
     };
 
@@ -764,7 +762,7 @@ bot.callbackQuery(/^dep_ok:(.+)$/, async (ctx) => {
     `✅ تم تأكيد تنفيذ الشحن على الموقع للطلب ${request.id}.`
   );
 
-  await ctx.answerCallbackQuery("تم قبول الشحن.");
+  await ctx.answerCallbackQuery("تم تأكيد الشحن على الموقع.");
 });
 
 bot.callbackQuery(/^dep_no:(.+)$/, async (ctx) => {
@@ -812,7 +810,7 @@ bot.callbackQuery(/^wd_ok:(.+)$/, async (ctx) => {
   );
 
   await ctx.editMessageText(`✅ تم تأكيد تنفيذ السحب على الموقع للطلب ${request.id}.`);
-  await ctx.answerCallbackQuery("تم تأكيد التحويل.");
+  await ctx.answerCallbackQuery("تم تأكيد السحب على الموقع.");
 });
 
 bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
