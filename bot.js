@@ -1055,6 +1055,44 @@ bot.on("message:text", async (ctx, next) => {
   }
 });
 
+// Read-only inbox inspection. Incomplete updates are never replayed by this command.
+bot.command("inbox", async (ctx) => {
+  if (!isAdmin(ctx)) return;
+
+  const records = Object.values(db.inbox || {}).filter(Boolean);
+  const counts = {
+    received: records.filter(item => item.status === "received").length,
+    processing: records.filter(item => item.status === "processing").length,
+    failed: records.filter(item => item.status === "failed").length,
+    completed: records.filter(item => item.status === "completed").length
+  };
+  const parked = records
+    .filter(item => item.status === "processing" || item.status === "failed")
+    .sort((a, b) => (a.updateId || 0) - (b.updateId || 0))
+    .slice(0, 10);
+
+  const lines = [
+    "📥 INBOX STATUS",
+    "",
+    "Received: " + counts.received,
+    "Processing: " + counts.processing,
+    "Failed: " + counts.failed,
+    "Completed: " + counts.completed
+  ];
+
+  if (parked.length) {
+    lines.push("", "Updates requiring manual review (max 10):");
+    for (const item of parked) {
+      const error = item.lastError ? " — " + String(item.lastError).slice(0, 60) : "";
+      lines.push("#" + item.updateId + " [" + item.status + "]" + error);
+    }
+  } else {
+    lines.push("", "No interrupted updates are parked.");
+  }
+
+  await ctx.reply(lines.join("\n"));
+});
+
 // ================= ADMIN COMMAND =================
 
 bot.command("admin", async (ctx) => {
