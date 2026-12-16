@@ -16,7 +16,6 @@ const PAYMENTS = {
   sham_syp: "46d690b623b41d959bd438568e5cd913",
   sham_usd: "46d690b623b41d959bd438568e5cd913",
   syriatel: "85370602",
-  usdt: "0x172ae5bCaEcbFe258b70b41EC372bB2f8E04C761"
 };
 
 if (!TOKEN || !ADMIN_ID || !/^\d+$/.test(ADMIN_ID)) {
@@ -88,11 +87,6 @@ const METHODS = {
     currency: "SYP",
     address: PAYMENTS.syriatel
   },
-  usdt: {
-    name: "USDT - BEP20",
-    currency: "USD",
-    address: PAYMENTS.usdt
-  }
 };
 
 // ================= KEYBOARDS =================
@@ -115,7 +109,7 @@ function mainKeyboard(id) {
 function paymentKeyboard() {
   return new Keyboard()
     .text("شام كاش - ليرة").text("شام كاش - دولار").row()
-    .text("سيرياتيل كاش").text("USDT - BEP20").row()
+    .text("سيرياتيل كاش").row()
     .text("🏠 القائمة الرئيسية")
     .resized();
 }
@@ -348,13 +342,12 @@ bot.hears("💳 طلب شحن الموقع", async (ctx) => {
 });
 
 bot.hears(
-  ["شام كاش - ليرة", "شام كاش - دولار", "سيرياتيل كاش", "USDT - BEP20"],
+  ["شام كاش - ليرة", "شام كاش - دولار", "سيرياتيل كاش"],
   async (ctx) => {
     const choices = {
       "شام كاش - ليرة": "sham_syp",
       "شام كاش - دولار": "sham_usd",
       "سيرياتيل كاش": "syriatel",
-      "USDT - BEP20": "usdt"
     };
 
     const method = METHODS[choices[ctx.message.text]];
