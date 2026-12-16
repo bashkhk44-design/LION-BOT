@@ -880,6 +880,50 @@ test("cashier registration cannot bypass the two-account lifetime limit", async 
   assert.equal(savedDatabase().pendingSiteRegistrations, undefined);
 });
 
+
+test("admin decisions are persisted to a private audit trail without player or payment secrets", async () => {
+  const db = syntheticDatabase();
+  db.deposits = {
+    "DEP-1001": {
+      id: "DEP-1001", telegramId: "1001", amount: 75, currency: "USD",
+      status: "pending", proof: "synthetic-private-proof", createdAt: "2026-12-17T00:00:00.000Z"
+    }
+  };
+  db.pendingSiteRegistrations = {
+    "REG-3001": {
+      id: "REG-3001", telegramId: "3001", username: "SyntheticAuditUser",
+      status: "pending", createdAt: "2026-12-17T00:00:00.000Z"
+    }
+  };
+  const bot = bootBot(db);
+
+  await callback(bot, "dep_no:DEP-1001", 1001);
+  assert.equal(savedDatabase().audit.length, 0);
+  await callback(bot, "dep_no:DEP-1001", 9001);
+  await callback(bot, "reg_no:REG-3001", 9001);
+
+  const stored = savedDatabase();
+  assert.equal(stored.audit.length, 2);
+  assert.deepEqual(stored.audit.map(event => [event.entityType, event.requestId, event.action]), [
+    ["deposit", "DEP-1001", "rejected"],
+    ["cashier_registration", "REG-3001", "rejected"]
+  ]);
+  assert.ok(stored.audit.every(event => event.actorId === "9001" && event.occurredAt));
+  assert.doesNotMatch(JSON.stringify(stored.audit), /synthetic-private-proof|SyntheticAuditUser|3001|1001/);
+
+  const auditCommand = bot.commandHandlers.find(entry => entry.name === "audit");
+  assert.ok(auditCommand);
+  const denied = context("/audit", 1001);
+  await auditCommand.handler(denied);
+  assert.equal(denied.replies.length, 0);
+  const adminView = context("/audit", 9001);
+  await auditCommand.handler(adminView);
+  assert.equal(adminView.replies.length, 1);
+  assert.match(adminView.replies[0].message, /DEP-1001/);
+  assert.match(adminView.replies[0].message, /REG-3001/);
+  assert.doesNotMatch(adminView.replies[0].message, /SyntheticAuditUser|synthetic-private-proof|1001|3001/);
+});
+
 test.after(() => {
   fs.existsSync = originalFs.existsSync;
   fs.readFileSync = originalFs.readFileSync;
