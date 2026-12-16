@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/website-account-linking
+      - feature/admin-audit-trail
       - test/transaction-policy-layer
   pull_request:
     branches:
