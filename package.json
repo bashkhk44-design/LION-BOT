@@ -5,7 +5,8 @@
   "main": "bot.js",
   "type": "commonjs",
   "scripts": {
-    "start": "node start.js"
+    "start": "node start.js",
+    "test": "node --test"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

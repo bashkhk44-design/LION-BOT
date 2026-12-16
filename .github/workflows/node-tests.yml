@@ -1,0 +1,34 @@
+name: Node.js tests
+
+on:
+  push:
+    branches:
+      - main
+      - feature/website-account-linking
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Check JavaScript syntax
+        run: |
+          node --check bot.js
+          node --check index.js
+          node --check start.js
+          node --check head-panel.js
+          node --check payment-reference.js
+          node --check site-account-policy.js
+      - name: Run tests
+        run: npm test
