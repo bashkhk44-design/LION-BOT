@@ -62,6 +62,7 @@ db.pendingInvites = db.pendingInvites || {};
 db.support = db.support || {};
 db.acceptedTerms = db.acceptedTerms || {};
 db.outbox = db.outbox || {};
+db.inbox = db.inbox || {};
 db.counters = db.counters || { deposit: 1000, withdrawal: 2000 };
 if (!Number.isInteger(db.counters.outbox)) db.counters.outbox = 0;
 
@@ -156,6 +157,77 @@ for (const item of Object.values(db.outbox)) {
   }
 }
 if (recoveredOutbox) saveDB();
+
+// Durable Telegram update inbox. Raw payloads are retained only while incomplete.
+async function recoverReceivedInboxUpdates() {
+  const pending = Object.values(db.inbox || {})
+    .filter(item => item && item.status === "received" && item.update)
+    .sort((a, b) => a.updateId - b.updateId);
+  for (const item of pending) {
+    try {
+      await bot.handleUpdate(item.update);
+    } catch (error) {
+      console.error("Inbox recovery stopped for update", item.updateId,
+        String(error?.error_code || error?.name || "processing_failed"));
+    }
+  }
+
+  const parked = Object.values(db.inbox || {})
+    .filter(item => item && (item.status === "processing" || item.status === "failed")).length;
+  if (parked) {
+    console.error("Inbox has", parked,
+      "interrupted/failed update(s) retained for manual review; they were not replayed.");
+  }
+}
+
+bot.use(async (ctx, next) => {
+  const update = ctx.update;
+  const updateId = update && update.update_id;
+  if (!Number.isSafeInteger(updateId)) return next();
+
+  const key = String(updateId);
+  const existing = db.inbox[key];
+  if (existing?.status === "completed") return;
+  if (existing && existing.status !== "received") {
+    console.error("Duplicate Telegram update is parked in inbox:", key, existing.status);
+    return;
+  }
+
+  if (!existing) {
+    db.inbox[key] = {
+      updateId,
+      status: "received",
+      receivedAt: new Date().toISOString(),
+      update
+    };
+    saveDB();
+  }
+
+  const current = db.inbox[key];
+  current.status = "processing";
+  current.startedAt = new Date().toISOString();
+  saveDB();
+
+  try {
+    await next();
+    const completed = db.inbox[key];
+    if (completed) {
+      completed.status = "completed";
+      completed.completedAt = new Date().toISOString();
+      delete completed.update;
+      delete completed.lastError;
+      saveDB();
+    }
+  } catch (error) {
+    const failed = db.inbox[key];
+    if (failed) {
+      failed.status = "failed";
+      failed.lastError = String(error?.error_code || error?.name || "processing_failed").slice(0, 80);
+      saveDB();
+    }
+    throw error;
+  }
+});
 
 // Legacy syp/usd fields are retained in storage for data preservation.
 // They are not read by the player interface or used for transactions.
@@ -1014,6 +1086,7 @@ bot.catch((err) => {
 
 bot.start({
   onStart: async (info) => {
+    await recoverReceivedInboxUpdates();
     await flushTransactionOutbox();
     console.log("================================");
     console.log("LION GAMES BOT IS RUNNING");
