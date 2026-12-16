@@ -239,6 +239,28 @@ test("bot deposit conversation rejects duplicate references and admin rejection 
   assert.equal(savedDatabase().deposits["DEP-1001"].status, "rejected");
 });
 
+test("pending and terminal transaction states survive a simulated bot restart", async () => {
+  let bot = bootBot();
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "1800");
+  await message(bot, "112233445");
+
+  let persisted = savedDatabase();
+  assert.equal(persisted.deposits["DEP-1001"].status, "pending");
+
+  bot = bootBot(persisted);
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "pending");
+  await callback(bot, "dep_ok:DEP-1001", 9001);
+
+  persisted = savedDatabase();
+  assert.equal(persisted.deposits["DEP-1001"].status, "completed");
+
+  bootBot(persisted);
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "completed");
+  assert.equal(savedDatabase().counters.deposit, 1001);
+});
+
 test("failed deposit persistence rolls back memory and counters without success notifications", async () => {
   const bot = bootBot();
   await hear(bot, "💳 طلب شحن الموقع");
