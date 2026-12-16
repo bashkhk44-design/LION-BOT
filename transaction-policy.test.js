@@ -76,6 +76,14 @@ test("withdrawal requires approved site account, valid amount, currency and addr
   assert.equal(policy.buildWithdrawalRequest({ ...base, address: " " }).reason, "invalid_withdrawal_address");
 });
 
+test("withdrawal rejects amounts above the transaction ceiling", () => {
+  const result = policy.buildWithdrawalRequest({
+    player, amount: 100000000001, currency: "USD", address: "synthetic-address",
+    requestId: "WDR-TEST-OVER-LIMIT", telegramId: "synthetic-100"
+  });
+  assert.deepEqual(result, { ok: false, reason: "invalid_amount" });
+});
+
 test("withdrawal calculates the required 15 percent commission and net amount", () => {
   const result = policy.buildWithdrawalRequest({
     player, amount: 200, currency: "USD", address: " synthetic-address ",
@@ -94,6 +102,16 @@ test("only the configured administrator can transition a pending request", () =>
     adminId: "synthetic-admin", outcome: "completed"
   });
   assert.deepEqual(result, { ok: false, reason: "unauthorized" });
+});
+
+test("admin transition fails closed when actor or configured admin ID is missing", () => {
+  assert.deepEqual(policy.transitionRequest({
+    request: pendingDeposit, outcome: "completed"
+  }), { ok: false, reason: "unauthorized" });
+  assert.deepEqual(policy.transitionRequest({
+    request: pendingDeposit, actorId: "synthetic-admin",
+    outcome: "completed"
+  }), { ok: false, reason: "unauthorized" });
 });
 
 test("administrator can complete or reject a pending request once", () => {
