@@ -60,6 +60,7 @@ if (!db.players || typeof db.players !== "object" || Array.isArray(db.players)) 
 
 db.pendingInvites = db.pendingInvites || {};
 db.support = db.support || {};
+db.acceptedTerms = db.acceptedTerms || {};
 
 // Keep the last successfully persisted snapshot so a failed write cannot leave
 // uncommitted transaction mutations active in memory.
