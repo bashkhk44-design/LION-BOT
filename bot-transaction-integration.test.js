@@ -220,6 +220,13 @@ test("bot deposit conversation rejects duplicate references and admin rejection 
   assert.equal(db.deposits["DEP-1001"].status, "pending");
   assert.equal(db.deposits["DEP-1001"].proof, "123456789");
 
+  const notificationsBeforeRedelivery = bot.sentMessages.length;
+  await message(bot, "123456789");
+  db = savedDatabase();
+  assert.equal(Object.keys(db.deposits).length, 1);
+  assert.equal(db.counters.deposit, 1001);
+  assert.equal(bot.sentMessages.length, notificationsBeforeRedelivery);
+
   await hear(bot, "💳 طلب شحن الموقع", 1002);
   await hear(bot, "شام كاش - ليرة", 1002);
   await message(bot, "1500", 1002);
@@ -256,9 +263,14 @@ test("pending and terminal transaction states survive a simulated bot restart", 
   persisted = savedDatabase();
   assert.equal(persisted.deposits["DEP-1001"].status, "completed");
 
-  bootBot(persisted);
+  bot = bootBot(persisted);
   assert.equal(savedDatabase().deposits["DEP-1001"].status, "completed");
   assert.equal(savedDatabase().counters.deposit, 1001);
+  const notificationsBeforeRepeat = bot.sentMessages.length;
+  const repeated = await callback(bot, "dep_ok:DEP-1001", 9001);
+  assert.ok(repeated.answers.some(value => String(value).includes("غير متاح")));
+  assert.equal(bot.sentMessages.length, notificationsBeforeRepeat);
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "completed");
 });
 
 test("failed deposit persistence rolls back memory and counters without success notifications", async () => {
