@@ -15,7 +15,7 @@ if (fs.existsSync(envFile)) {
   }
 }
 if (!process.env.TELEGRAM_BOT_TOKEN) {
-  console.error("TELEGRAM_BOT_TOKEN is missing. Add it to FadeHost environment variables.");
+  console.error("TELEGRAM_BOT_TOKEN is missing. Set it in the hosting environment or in the local .env file.");
   process.exit(1);
 }
 console.log("Starting LION GAMES BOT...");
