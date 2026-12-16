@@ -743,6 +743,32 @@ test("rejected cashier registration remains unapproved and can be retried", asyn
   assert.equal(savedDatabase().players["3005"], undefined);
 });
 
+
+test("password-entry Telegram updates bypass durable inbox persistence", async () => {
+  const bot = bootBot();
+  await hear(bot, "👤 إنشاء حساب", 3010);
+  await message(bot, "InboxSafeUser", 3010);
+  const middleware = bot.middlewareHandlers[0];
+  const secret = "NoDiskPassword!123";
+  const ctx = {
+    update: {
+      update_id: 71999,
+      message: {
+        message_id: 99,
+        date: 1797465600,
+        text: secret,
+        chat: { id: 3010, type: "private" },
+        from: { id: 3010, is_bot: false, first_name: "Synthetic" }
+      }
+    }
+  };
+  let passed = false;
+  await middleware(ctx, async () => { passed = true; });
+  assert.equal(passed, true);
+  assert.equal(savedDatabase().inbox["71999"], undefined);
+  assert.doesNotMatch(JSON.stringify(savedDatabase()), new RegExp(secret));
+});
+
 test.after(() => {
   fs.existsSync = originalFs.existsSync;
   fs.readFileSync = originalFs.readFileSync;
