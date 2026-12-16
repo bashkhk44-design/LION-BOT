@@ -185,6 +185,10 @@ bot.use(async (ctx, next) => {
   const updateId = update && update.update_id;
   if (!Number.isSafeInteger(updateId)) return next();
 
+  // Password-entry updates are deliberately excluded from the durable inbox so plaintext credentials never reach lion_database.json.
+  const incomingUserId = update.message?.from?.id;
+  if (incomingUserId != null && sessions.get(incomingUserId)?.step === "register_password") return next();
+
   const key = String(updateId);
   const existing = db.inbox[key];
   if (existing?.status === "completed") return;
@@ -233,8 +237,6 @@ bot.use(async (ctx, next) => {
 // They are not read by the player interface or used for transactions.
 
 const sessions = new Map();
-// Registration passwords are kept only in process memory and never written to lion_database.json.
-const pendingRegistrationSecrets = new Map();
 
 const METHODS = {
   sham_syp: {
@@ -666,7 +668,6 @@ bot.on("message:text", async (ctx, next) => {
     const requestId = "REG-" + Date.now() + "-" + id;
     db.pendingSiteRegistrations[requestId] = { id: requestId, telegramId: id, username: session.username, status: "pending", createdAt: new Date().toISOString() };
     saveDB();
-    pendingRegistrationSecrets.set(requestId, value);
     sessions.delete(ctx.from.id);
     const keyboard = new InlineKeyboard().text("✅ تم إنشاء الحساب على الكاشيرة", "reg_ok:" + requestId).text("❌ رفض الطلب", "reg_no:" + requestId);
     await ctx.reply("تم استلام طلبك. ستقوم الإدارة بإنشاء الحساب يدوياً على الكاشيرة، وستصلك رسالة التأكيد بعد اعتماد الطلب.", { reply_markup: mainKeyboard() });
@@ -681,7 +682,6 @@ bot.on("message:text", async (ctx, next) => {
       console.error("Temporary registration credential delivery failed:", String(error?.error_code || error?.name || "delivery_failed"));
       await ctx.reply("تعذر إيصال بيانات التسجيل للإدارة. أعد المحاولة لاحقاً أو تواصل مع الدعم.");
     }
-    pendingRegistrationSecrets.delete(requestId);
     return;
   }
 
