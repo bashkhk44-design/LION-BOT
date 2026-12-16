@@ -44,7 +44,7 @@ test("USDT is not offered until the intended TRC20 address is configured", () =>
 });
 
 test("withdrawal commission is 15 percent throughout the player flow", () => {
-  assert.match(source, /const fee = amount \\* 0\\.15/);
+  assert.ok(source.includes("const fee = amount * 0.15"));
   assert.match(source, /عمولة 15%/);
   assert.match(source, /العمولة 15%/);
 });
