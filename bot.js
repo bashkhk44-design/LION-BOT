@@ -791,9 +791,9 @@ bot.callbackQuery(/^wd_ok:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح.");
   }
 
-  request.status = "completed";
-  request.processedAt = new Date().toISOString();
-
+  const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "completed" });
+  if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
+  Object.assign(request, transition.request);
   saveDB();
 
   await bot.api.sendMessage(
@@ -818,9 +818,9 @@ bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح.");
   }
 
-  request.status = "rejected";
-  request.processedAt = new Date().toISOString();
-
+  const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "rejected" });
+  if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
+  Object.assign(request, transition.request);
   saveDB();
 
   await bot.api.sendMessage(
