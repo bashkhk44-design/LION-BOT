@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { validatePaymentReference } = require("./payment-reference");
 const sitePolicy = require("./site-account-policy");
+const transactionPolicy = require("./transaction-policy");
 
 // ================= CONFIG =================
 
@@ -386,6 +387,8 @@ bot.hears("💸 طلب سحب من الموقع", async (ctx) => {
 });
 
 bot.hears(["الليرة السورية", "الدولار"], async (ctx) => {
+  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
   const currency = ctx.message.text === "الليرة السورية"
     ? "SYP"
     : "USD";
@@ -548,7 +551,7 @@ bot.on("message:text", async (ctx, next) => {
   // Withdrawal amount
   if (session.step === "withdraw_amount") {
     const amount = Number(value);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000000) {
       return ctx.reply("أرسل مبلغاً صحيحاً.");
     }
 
@@ -617,36 +620,29 @@ async function createDeposit(ctx, session, proof) {
     return null;
   }
 
-  const validation = validatePaymentReference(session.method, proof);
-  if (!validation.valid) {
-    await ctx.reply(`رقم العملية غير صحيح. أرسل ${validation.required} أرقام بالضبط، دون حروف أو رموز.`);
-    return null;
-  }
-  proof = validation.value;
-
-  const duplicateReference = Object.values(db.deposits || {}).some(request => request.method === method.name && String(request.proof) === proof);
-  if (duplicateReference) {
-    sessions.delete(ctx.from.id);
-    await ctx.reply("رقم العملية مستخدم مسبقاً في طلب شحن آخر. راجع الإدارة إذا كان هناك خطأ.");
-    return null;
-  }
-
-  const requestId = "DEP-" + (++db.counters.deposit);
-
-  db.deposits[requestId] = {
-    id: requestId,
-    telegramId: id,
-    accountId: player.accountId,
-    siteUsername: player.siteLink.username,
-    ownerId: player.ownerId || null,
+  const requestId = "DEP-" + (db.counters.deposit + 1);
+  const result = transactionPolicy.buildDepositRequest({
+    player,
+    methodKey: session.method,
     amount: session.amount,
-    currency: method.currency,
-    method: method.name,
     proof,
-    status: "pending",
-    createdAt: new Date().toISOString()
-  };
+    existingDeposits: db.deposits,
+    requestId,
+    telegramId: id
+  });
+  if (!result.ok) {
+    sessions.delete(ctx.from.id);
+    const messages = {
+      invalid_payment_reference: "رقم العملية غير صحيح.",
+      duplicate_payment_reference: "رقم العملية مستخدم مسبقاً في طلب شحن آخر. راجع الإدارة إذا كان هناك خطأ.",
+      invalid_amount: "المبلغ غير صحيح."
+    };
+    await ctx.reply(messages[result.reason] || "تعذر إنشاء طلب الشحن. أعد المحاولة.");
+    return null;
+  }
 
+  db.counters.deposit += 1;
+  db.deposits[requestId] = result.request;
   saveDB();
   sessions.delete(ctx.from.id);
 
@@ -668,9 +664,9 @@ async function createDeposit(ctx, session, proof) {
     `اللاعب: ${player.username}\n` +
     `الطريقة: ${method.name}\n` +
     `المبلغ: ${money(session.amount, method.currency)}\n` +
-    `الإثبات: ${proof}`,
+    `الإثبات: ${result.request.proof}`,
     keyboard,
-      id
+    id
   );
 
   return requestId;
@@ -681,37 +677,31 @@ async function createDeposit(ctx, session, proof) {
 async function createWithdrawal(ctx, session, address) {
   const id = String(ctx.from.id);
   const player = getPlayer(id);
-
-  const amount = session.amount;
-  const fee = session.fee;
-  const net = session.net;
-  const currency = session.currency;
-
   if (!player || !hasApprovedSiteAccount(id)) {
     sessions.delete(ctx.from.id);
     return ctx.reply("حساب الموقع غير مربوط أو لم تتم الموافقة عليه.");
   }
 
-  const requestId = "WDR-" + (++db.counters.withdrawal);
-
-  db.withdrawals[requestId] = {
-    id: requestId,
-    telegramId: id,
-    accountId: player.accountId,
-    siteUsername: player.siteLink.username,
-    ownerId: player.ownerId || null,
-    amount,
-    fee,
-    net,
-    currency,
+  const requestId = "WDR-" + (db.counters.withdrawal + 1);
+  const result = transactionPolicy.buildWithdrawalRequest({
+    player,
+    amount: session.amount,
+    currency: session.currency,
     address,
-    status: "pending",
-    createdAt: new Date().toISOString()
-  };
+    requestId,
+    telegramId: id
+  });
+  if (!result.ok) {
+    sessions.delete(ctx.from.id);
+    return ctx.reply("بيانات طلب السحب غير صحيحة. أعد بدء الطلب من القائمة.");
+  }
 
+  db.counters.withdrawal += 1;
+  db.withdrawals[requestId] = result.request;
   saveDB();
   sessions.delete(ctx.from.id);
 
+  const request = result.request;
   const keyboard = new InlineKeyboard()
     .text("✅ تم تنفيذ السحب على الموقع", `wd_ok:${requestId}`)
     .text("❌ رفض الطلب", `wd_no:${requestId}`);
@@ -719,9 +709,9 @@ async function createWithdrawal(ctx, session, address) {
   await ctx.reply(
     `📋 تم استلام طلب السحب.\n\n` +
     `رقم الطلب: ${requestId}\n` +
-    `المبلغ المطلوب: ${money(amount, currency)}\n` +
-    `العمولة 15%: ${money(fee, currency)}\n` +
-    `المبلغ الصافي: ${money(net, currency)}\n\n` +
+    `المبلغ المطلوب: ${money(request.amount, request.currency)}\n` +
+    `العمولة 15%: ${money(request.fee, request.currency)}\n` +
+    `المبلغ الصافي: ${money(request.net, request.currency)}\n\n` +
     `الحالة: قيد المراجعة.\nسيتم إشعارك عند تنفيذ الطلب.`,
     { reply_markup: mainKeyboard(ctx.from.id) }
   );
@@ -730,12 +720,12 @@ async function createWithdrawal(ctx, session, address) {
     `💸 طلب سحب جديد\n\n` +
     `رقم الطلب: ${requestId}\n` +
     `اللاعب: ${player.username}\n` +
-    `المبلغ: ${money(amount, currency)}\n` +
-    `العمولة: ${money(fee, currency)}\n` +
-    `الصافي: ${money(net, currency)}\n` +
-    `عنوان الاستلام: ${address}`,
+    `المبلغ: ${money(request.amount, request.currency)}\n` +
+    `العمولة: ${money(request.fee, request.currency)}\n` +
+    `الصافي: ${money(request.net, request.currency)}\n` +
+    `عنوان الاستلام: ${request.address}`,
     keyboard,
-      id
+    id
   );
 }
 
@@ -750,9 +740,9 @@ bot.callbackQuery(/^dep_ok:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
   }
 
-  request.status = "completed";
-  request.processedAt = new Date().toISOString();
-
+  const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "completed" });
+  if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
+  Object.assign(request, transition.request);
   saveDB();
 
   await bot.api.sendMessage(
@@ -778,7 +768,9 @@ bot.callbackQuery(/^dep_no:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح.");
   }
 
-  request.status = "rejected";
+  const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "rejected" });
+  if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
+  Object.assign(request, transition.request);
   saveDB();
 
   await bot.api.sendMessage(
