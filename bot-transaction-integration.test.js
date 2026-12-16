@@ -97,8 +97,8 @@ function syntheticDatabase() {
   };
 }
 
-function bootBot() {
-  databaseText = JSON.stringify(syntheticDatabase());
+function bootBot(initialDatabase = syntheticDatabase()) {
+  databaseText = JSON.stringify(initialDatabase);
   temporaryDatabaseText = "";
   process.env.TELEGRAM_BOT_TOKEN = "synthetic-test-token";
   process.env.ADMIN_ID = "9001";
@@ -233,13 +233,11 @@ test("bot deposit conversation rejects duplicate references and admin rejection 
 });
 
 test("bot blocks withdrawal entry for a player without approved site account", async () => {
-  const bot = bootBot();
   const db = syntheticDatabase();
   db.players["1001"].siteLink.status = "pending";
-  databaseText = JSON.stringify(db);
-  const isolatedBot = bootBot();
+  const bot = bootBot(db);
 
-  const result = await hear(isolatedBot, "الدولار");
+  const result = await hear(bot, "الدولار");
   assert.ok(result.replies.some(reply => reply.message.includes("انتظر موافقة الإدارة")));
   assert.equal(savedDatabase().withdrawals && Object.keys(savedDatabase().withdrawals).length, 0);
 });
