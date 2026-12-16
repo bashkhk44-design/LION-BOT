@@ -680,6 +680,69 @@ test("admin inbox command reports parked updates without replaying or mutating t
   assert.equal(bot.recoveredUpdates.length, 0);
 });
 
+
+test("manual cashier registration collects an English username and password without persisting the password", async () => {
+  const bot = bootBot();
+  await hear(bot, "👤 إنشاء حساب", 3001);
+  await message(bot, "EaglePlayer", 3001);
+  const password = "SyntheticPass!234";
+  await message(bot, password, 3001);
+
+  const db = savedDatabase();
+  const request = Object.values(db.pendingSiteRegistrations || {}).find(item => item.telegramId === "3001");
+  assert.ok(request);
+  assert.equal(request.username, "EaglePlayer");
+  assert.equal(request.status, "pending");
+  assert.doesNotMatch(JSON.stringify(db), new RegExp(password));
+  assert.equal(db.players["3001"], undefined);
+  assert.ok(bot.sentMessages.some(item => item.chatId === 9001 && item.text.includes(password)));
+  assert.ok(bot.sentMessages.some(item => item.text.includes("طلب إنشاء حساب موقع")));
+});
+
+test("cashier approval activates the manually created site account and notifies the player", async () => {
+  const bot = bootBot();
+  await hear(bot, "👤 إنشاء حساب", 3002);
+  await message(bot, "ManualUser", 3002);
+  await message(bot, "SyntheticPass!456", 3002);
+  const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
+
+  const denied = await callback(bot, "reg_ok:" + request.id, 3002);
+  assert.ok(denied.answers.includes("غير مصرح."));
+  assert.equal(savedDatabase().players["3002"], undefined);
+
+  await callback(bot, "reg_ok:" + request.id, 9001);
+  const db = savedDatabase();
+  assert.equal(db.pendingSiteRegistrations[request.id].status, "approved");
+  assert.equal(db.players["3002"].siteLink.username, "ManualUser");
+  assert.equal(db.players["3002"].siteLink.status, "approved");
+  assert.ok(bot.sentMessages.some(item => item.chatId === 3002 && item.text.includes("تم إنشاء حسابك بنجاح")));
+});
+
+test("manual cashier registration rejects non-English usernames and duplicate pending names", async () => {
+  const bot = bootBot();
+  await hear(bot, "👤 إنشاء حساب", 3003);
+  const invalid = await message(bot, "مستخدم123", 3003);
+  assert.ok(invalid.replies.some(reply => reply.message.includes("إنجليزياً")));
+  await message(bot, "ValidName", 3003);
+  await message(bot, "short", 3003);
+  assert.equal(Object.keys(savedDatabase().pendingSiteRegistrations || {}).length, 0);
+  await message(bot, "SyntheticPass!789", 3003);
+  await hear(bot, "👤 إنشاء حساب", 3004);
+  const duplicate = await message(bot, "validname", 3004);
+  assert.ok(duplicate.replies.some(reply => reply.message.includes("مستخدم أو قيد المراجعة")));
+});
+
+test("rejected cashier registration remains unapproved and can be retried", async () => {
+  const bot = bootBot();
+  await hear(bot, "👤 إنشاء حساب", 3005);
+  await message(bot, "RetryUser", 3005);
+  await message(bot, "SyntheticPass!987", 3005);
+  const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
+  await callback(bot, "reg_no:" + request.id, 9001);
+  assert.equal(savedDatabase().pendingSiteRegistrations[request.id].status, "rejected");
+  assert.equal(savedDatabase().players["3005"], undefined);
+});
+
 test.after(() => {
   fs.existsSync = originalFs.existsSync;
   fs.readFileSync = originalFs.readFileSync;
