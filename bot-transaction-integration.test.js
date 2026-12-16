@@ -15,6 +15,8 @@ const originalFs = {
 const databasePath = path.join(__dirname, "lion_database.json");
 let databaseText = "";
 let temporaryDatabaseText = "";
+let failDatabaseWrite = false;
+let failDatabaseRename = false;
 
 fs.existsSync = function (filePath) {
   if (filePath === databasePath) return true;
@@ -26,6 +28,7 @@ fs.readFileSync = function (filePath, ...args) {
 };
 fs.writeFileSync = function (filePath, data, ...args) {
   if (filePath === databasePath + ".tmp") {
+    if (failDatabaseWrite) throw new Error("synthetic database write failure");
     temporaryDatabaseText = String(data);
     return;
   }
@@ -33,6 +36,7 @@ fs.writeFileSync = function (filePath, data, ...args) {
 };
 fs.renameSync = function (from, to) {
   if (from === databasePath + ".tmp" && to === databasePath) {
+    if (failDatabaseRename) throw new Error("synthetic database rename failure");
     databaseText = temporaryDatabaseText;
     temporaryDatabaseText = "";
     return;
@@ -235,6 +239,53 @@ test("bot deposit conversation rejects duplicate references and admin rejection 
   assert.equal(savedDatabase().deposits["DEP-1001"].status, "rejected");
 });
 
+test("failed deposit persistence rolls back memory and counters without success notifications", async () => {
+  const bot = bootBot();
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "2500");
+
+  const before = savedDatabase();
+  failDatabaseRename = true;
+  await assert.rejects(
+    message(bot, "987654321"),
+    /synthetic database rename failure/
+  );
+
+  assert.deepEqual(savedDatabase(), before);
+  assert.equal(bot.sentMessages.length, 0);
+  assert.equal(bot.sentMessages.some(item => item.text.includes("طلب شحن جديد")), false);
+
+  failDatabaseRename = false;
+  await message(bot, "987654321");
+  const afterRetry = savedDatabase();
+  assert.deepEqual(Object.keys(afterRetry.deposits), ["DEP-1001"]);
+  assert.equal(afterRetry.counters.deposit, 1001);
+  assert.equal(afterRetry.deposits["DEP-1001"].status, "pending");
+});
+
+test("failed temporary-file write preserves the last persisted database", async () => {
+  const bot = bootBot();
+  await hear(bot, "💸 طلب سحب من الموقع");
+  await hear(bot, "الدولار");
+  await message(bot, "200");
+
+  const before = savedDatabase();
+  failDatabaseWrite = true;
+  await assert.rejects(
+    message(bot, "synthetic-wallet-address"),
+    /synthetic database write failure/
+  );
+  failDatabaseWrite = false;
+
+  assert.deepEqual(savedDatabase(), before);
+  assert.equal(bot.sentMessages.length, 0);
+  await message(bot, "synthetic-wallet-address");
+  const afterRetry = savedDatabase();
+  assert.deepEqual(Object.keys(afterRetry.withdrawals), ["WDR-2001"]);
+  assert.equal(afterRetry.counters.withdrawal, 2001);
+});
+
 test("bot blocks withdrawal entry for a player without approved site account", async () => {
   const db = syntheticDatabase();
   db.players["1001"].siteLink.status = "pending";
@@ -250,6 +301,8 @@ test.after(() => {
   fs.readFileSync = originalFs.readFileSync;
   fs.writeFileSync = originalFs.writeFileSync;
   fs.renameSync = originalFs.renameSync;
+  failDatabaseWrite = false;
+  failDatabaseRename = false;
   delete process.env.TELEGRAM_BOT_TOKEN;
   delete process.env.ADMIN_ID;
 });
