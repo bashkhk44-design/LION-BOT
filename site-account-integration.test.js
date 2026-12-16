@@ -42,3 +42,9 @@ test("USDT is not offered until the intended TRC20 address is configured", () =>
   assert.doesNotMatch(source, /USDT.*BEP20/);
   assert.doesNotMatch(source, /0x172ae5bCaEcbFe258b70b41EC372bB2f8E04C761/);
 });
+
+test("withdrawal commission is 15 percent throughout the player flow", () => {
+  assert.match(source, /const fee = amount \\* 0\\.15/);
+  assert.match(source, /عمولة 15%/);
+  assert.match(source, /العمولة 15%/);
+});
