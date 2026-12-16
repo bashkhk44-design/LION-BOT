@@ -1171,6 +1171,45 @@ bot.command("inbox", async (ctx) => {
   await ctx.reply(lines.join("\n"));
 });
 
+// Read-only operational queues. Sensitive player identifiers, site usernames,
+// payment proofs, and withdrawal destinations are deliberately excluded.
+bot.command("queues", async (ctx) => {
+  if (!isAdmin(ctx)) return;
+
+  const pending = collection => Object.values(collection || {})
+    .filter(item => item && item.status === "pending")
+    .sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+
+  const deposits = pending(db.deposits);
+  const withdrawals = pending(db.withdrawals);
+  const registrations = pending(db.pendingSiteRegistrations);
+
+  const format = (items, kind) => {
+    if (!items.length) return kind + ": لا يوجد طلبات معلقة.";
+    const rows = items.slice(0, 10).map(item => {
+      const date = item.createdAt ? String(item.createdAt).slice(0, 10) : "تاريخ غير محدد";
+      const amount = Number.isFinite(item.amount) ? " | " + money(item.amount, item.currency) : "";
+      return "• " + item.id + amount + " | " + date;
+    });
+    const more = items.length > 10 ? "\n... و" + (items.length - 10) + " طلبات أخرى" : "";
+    return kind + " (" + items.length + "):\n" + rows.join("\n") + more;
+  };
+
+  const report = [
+    "📋 طوابير الإدارة — للعرض فقط",
+    "",
+    format(registrations, "طلبات إنشاء الحساب"),
+    "",
+    format(deposits, "طلبات الشحن"),
+    "",
+    format(withdrawals, "طلبات السحب"),
+    "",
+    "استخدم أزرار الطلب الأصلي لاتخاذ القرار. هذا التقرير لا ينفذ أي عملية."
+  ].join("\n");
+
+  await ctx.reply(report);
+});
+
 // ================= ADMIN COMMAND =================
 
 bot.command("admin", async (ctx) => {
@@ -1184,11 +1223,16 @@ bot.command("admin", async (ctx) => {
   const withdrawals = Object.values(db.withdrawals)
     .filter(x => x.status === "pending").length;
 
+  const registrations = Object.values(db.pendingSiteRegistrations || {})
+    .filter(x => x.status === "pending").length;
+
   await ctx.reply(
     `🦁 LION GAMES ADMIN\n\n` +
     `عدد اللاعبين: ${players}\n` +
     `طلبات الشحن المعلقة: ${deposits}\n` +
-    `طلبات السحب المعلقة: ${withdrawals}`
+    `طلبات السحب المعلقة: ${withdrawals}\n` +
+    `طلبات إنشاء الحساب المعلقة: ${registrations}\n\n` +
+    `للتفاصيل استخدم /queues`
   );
 });
 
