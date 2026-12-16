@@ -1022,7 +1022,7 @@ bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
   request.status = "approved"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
   saveDB();
   await bot.api.sendMessage(Number(request.telegramId), "✅ تم إنشاء حسابك بنجاح على الموقع واعتماده.\nاسم المستخدم: " + request.username, { reply_markup: mainKeyboard() });
-  await ctx.editMessageText("✅ تم اعتماد التسجيل بعد إنشاء الحساب يدوياً على الكاشيرة.\nاسم المستخدم: " + request.username + "\nرقم حساب البوت: " + accountId);
+  await ctx.editMessageText("✅ تم اعتماد التسجيل بعد إنشاء الحساب يدوياً على الكاشيرة.\nاسم المستخدم: " + request.username + "\nرقم حساب البوت: " + player.accountId);
   return ctx.answerCallbackQuery("تم اعتماد الحساب.");
 });
 
