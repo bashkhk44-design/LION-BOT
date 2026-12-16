@@ -531,6 +531,60 @@ test("inbox recovers an update that was durably received but not yet started", a
   assert.equal(Object.hasOwn(record, "update"), false);
 });
 
+test("admin inbox command reports parked updates without replaying or mutating them", async () => {
+  const db = syntheticDatabase();
+  db.inbox = {
+    "71010": {
+      updateId: 71010,
+      status: "failed",
+      receivedAt: "2026-12-16T00:00:00.000Z",
+      lastError: "SyntheticFailure",
+      update: { update_id: 71010, message: { text: "secret update body" } }
+    },
+    "71011": {
+      updateId: 71011,
+      status: "processing",
+      receivedAt: "2026-12-16T00:01:00.000Z",
+      update: { update_id: 71011, message: { text: "another private body" } }
+    },
+    "71012": {
+      updateId: 71012,
+      status: "received",
+      receivedAt: "2026-12-16T00:02:00.000Z",
+      update: { update_id: 71012, message: { text: "pending recovery body" } }
+    },
+    "71013": {
+      updateId: 71013,
+      status: "completed",
+      receivedAt: "2026-12-16T00:03:00.000Z",
+      completedAt: "2026-12-16T00:04:00.000Z"
+    }
+  };
+  const bot = bootBot(db);
+  const command = bot.commandHandlers.find(item => item.name === "inbox");
+  assert.ok(command, "missing /inbox command");
+  const before = JSON.stringify(savedDatabase());
+
+  const denied = context("", 1001);
+  await command.handler(denied);
+  assert.equal(denied.replies.length, 0);
+  assert.equal(JSON.stringify(savedDatabase()), before);
+
+  const admin = context("", 9001);
+  await command.handler(admin);
+  assert.equal(admin.replies.length, 1);
+  const report = admin.replies[0].message;
+  assert.match(report, /Received: 1/);
+  assert.match(report, /Processing: 1/);
+  assert.match(report, /Failed: 1/);
+  assert.match(report, /Completed: 1/);
+  assert.match(report, /#71010 \[failed\]/);
+  assert.match(report, /#71011 \[processing\]/);
+  assert.doesNotMatch(report, /secret update body|another private body/);
+  assert.equal(JSON.stringify(savedDatabase()), before);
+  assert.equal(bot.recoveredUpdates.length, 0);
+});
+
 test.after(() => {
   fs.existsSync = originalFs.existsSync;
   fs.readFileSync = originalFs.readFileSync;
