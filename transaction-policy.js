@@ -104,7 +104,7 @@ function transitionRequest(input) {
     request: {
       ...request,
       status: outcome,
-      ...(outcome === "completed" || request.type === "withdrawal" ? { processedAt: now } : {})
+      processedAt: now
     }
   };
 }
