@@ -19,10 +19,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
       - name: Check JavaScript syntax
         run: |
           node --check bot.js
+          node --check index.js
           node --check start.js
           node --check head-panel.js
+          node --check payment-reference.js
+          node --check site-account-policy.js
       - name: Run tests
         run: npm test
