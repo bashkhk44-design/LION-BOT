@@ -233,6 +233,8 @@ bot.use(async (ctx, next) => {
 // They are not read by the player interface or used for transactions.
 
 const sessions = new Map();
+// Registration passwords are kept only in process memory and never written to lion_database.json.
+const pendingRegistrationSecrets = new Map();
 
 const METHODS = {
   sham_syp: {
@@ -254,19 +256,12 @@ const METHODS = {
 
 // ================= KEYBOARDS =================
 
-function mainKeyboard(id) {
-  const player = id == null ? null : getPlayer(id);
-  const keyboard = new Keyboard()
-    .text("👤 إنشاء حساب").text("💳 طلب شحن الموقع").row()
-    .text("💸 طلب سحب من الموقع").row();
-  if (sitePolicy.canRequestSiteAccount(player)) {
-    keyboard.text("🌐 إنشاء حساب بالموقع").text("🔗 ربط حساب الموقع").row();
-  }
-  keyboard.text("📞 مراسلة الدعم").row();
-  if (sitePolicy.canDeleteSiteAccount(player)) {
-    keyboard.text("🗑️ حذف ارتباط الموقع").row();
-  }
-  return keyboard.resized();
+function mainKeyboard() {
+  return new Keyboard()
+    .text("👤 إنشاء حساب").row()
+    .text("💸 سحب من الحساب").row()
+    .text("💳 شحن الحساب").row()
+    .text("🌐 الموقع").resized();
 }
 
 function paymentKeyboard() {
@@ -445,12 +440,11 @@ bot.hears("👤 إنشاء حساب", async (ctx) => {
     );
   }
 
-  sessions.set(ctx.from.id, { step: "register" });
-
-  await ctx.reply(
-    "أرسل اسم المستخدم الذي تريد تسجيله:",
-    { reply_markup: cancelKeyboard() }
-  );
+  if (Object.values(db.pendingSiteRegistrations || {}).some(r => String(r.telegramId) === id && r.status === "pending")) {
+    return ctx.reply("لديك طلب إنشاء حساب قيد مراجعة الكاشيرة بالفعل.", { reply_markup: mainKeyboard() });
+  }
+  sessions.set(ctx.from.id, { step: "register_username" });
+  await ctx.reply("أرسل اسم المستخدم الذي تريده على الموقع. يُسمح بالأحرف الإنجليزية فقط (3 إلى 40 حرفاً).", { reply_markup: cancelKeyboard() });
 });
 
 
@@ -498,7 +492,7 @@ bot.hears("❌ إلغاء الحذف", async ctx => {
 
 // ================= DEPOSIT =================
 
-bot.hears("💳 طلب شحن الموقع", async (ctx) => {
+bot.hears(["💳 طلب شحن الموقع", "💳 شحن الحساب"], async (ctx) => {
   if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
   if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
   await ctx.reply("💳 اختر طريقة شحن حساب الموقع:", { reply_markup: paymentKeyboard() });
@@ -542,7 +536,7 @@ bot.hears(
 
 // ================= WITHDRAW =================
 
-bot.hears("💸 طلب سحب من الموقع", async (ctx) => {
+bot.hears(["💸 طلب سحب من الموقع", "💸 سحب من الحساب"], async (ctx) => {
   if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
   if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
   await ctx.reply("💸 اختر عملة طلب السحب من حساب الموقع:", { reply_markup: currencyKeyboard() });
@@ -581,13 +575,9 @@ bot.hears("📞 مراسلة الدعم", async (ctx) => {
 
 // ================= WEBSITE =================
 
-bot.hears("🌐 إنشاء حساب بالموقع", async (ctx) => {
-  const player = getPlayer(ctx.from.id);
-  if (!sitePolicy.canRequestSiteAccount(player)) {
-    return ctx.reply("لا توجد فرصة متاحة لإنشاء حساب موقع حالياً.", { reply_markup: mainKeyboard(ctx.from.id) });
-  }
+bot.hears("🌐 الموقع", async (ctx) => {
   const keyboard = new InlineKeyboard().url("فتح موقع الألعاب", WEBSITE_URL);
-  await ctx.reply("🌐 لإنشاء حساب جديد، افتح الموقع من الزر التالي.\n\nبعد إنشاء الحساب ارجع إلى البوت واختر «ربط حساب الموقع».\n\nلا ترسل كلمة مرور الموقع إلى البوت أو لأي شخص.", { reply_markup: keyboard });
+  await ctx.reply("🌐 رابط موقع الألعاب:", { reply_markup: keyboard });
 });
 
 bot.hears("🔗 ربط حساب الموقع", async (ctx) => {
@@ -660,19 +650,41 @@ bot.on("message:text", async (ctx, next) => {
   }
 
   // Registration: collect only a bot display name; never request a password.
-  if (session.step === "register") {
+  if (session.step === "register_username") {
     if (db.players[id]) { sessions.delete(ctx.from.id); return ctx.reply("لديك حساب مسجل مسبقاً."); }
-    if (value.length < 3 || value.length > 30) return ctx.reply("اسم اللاعب يجب أن يكون بين 3 و30 حرفاً.");
-    const username = value;
-    let accountId;
-    do { accountId = "LION-" + Math.floor(100000 + Math.random() * 900000); }
-    while (Object.values(db.players).some(p => p?.accountId === accountId));
-    db.players[id] = { telegramId: id, accountId, username, ownerId: (db.pendingInvites && db.pendingInvites[id]) || null, createdAt: new Date().toISOString() };
-    delete db.pendingInvites[id];
+    if (!sitePolicy.validSiteUsername(value)) return ctx.reply("اسم المستخدم يجب أن يتكون من 3 إلى 40 حرفاً إنجليزياً فقط، دون أرقام أو مسافات أو رموز.");
+    const normalized = value.toLowerCase();
+    const duplicate = Object.values(db.players).some(p => p?.siteLink?.username?.toLowerCase() === normalized && p.siteLink.status !== "rejected") ||
+      Object.values(db.pendingSiteRegistrations || {}).some(r => r?.username?.toLowerCase() === normalized && r.status === "pending");
+    if (duplicate) return ctx.reply("اسم المستخدم مستخدم أو قيد المراجعة بالفعل. اختر اسماً آخر.");
+    session.username = value;
+    session.step = "register_password";
+    return ctx.reply("أرسل كلمة المرور التي تريد استخدامها لحساب الموقع (8 إلى 72 خانة). ستُرسل للإدارة برسالة منفصلة مؤقتة لإنشاء الحساب يدوياً على الكاشيرة.", { reply_markup: cancelKeyboard() });
+  }
+
+  if (session.step === "register_password") {
+    if (value.length < 8 || value.length > 72) return ctx.reply("كلمة المرور يجب أن تكون بين 8 و72 خانة.");
+    if (!sitePolicy.validSiteUsername(session.username)) { sessions.delete(ctx.from.id); return ctx.reply("انتهت جلسة التسجيل. ابدأ من جديد."); }
+    db.pendingSiteRegistrations = db.pendingSiteRegistrations || {};
+    const requestId = "REG-" + Date.now() + "-" + id;
+    db.pendingSiteRegistrations[requestId] = { id: requestId, telegramId: id, username: session.username, status: "pending", createdAt: new Date().toISOString() };
     saveDB();
+    pendingRegistrationSecrets.set(requestId, value);
     sessions.delete(ctx.from.id);
-    await ctx.reply("🎉 تم إنشاء حساب البوت بنجاح!\n\nاسم اللاعب: " + username + "\nرقم الحساب: " + accountId + "\n\nإنشاء حساب الموقع وربطه يتمان بشكل منفصل.", { reply_markup: mainKeyboard(ctx.from.id) });
-    await notifyAdmin("👤 حساب بوت جديد\n\nاسم اللاعب: " + username + "\nرقم الحساب: " + accountId + "\nTelegram ID: " + id);
+    const keyboard = new InlineKeyboard().text("✅ تم إنشاء الحساب على الكاشيرة", "reg_ok:" + requestId).text("❌ رفض الطلب", "reg_no:" + requestId);
+    await ctx.reply("تم استلام طلبك. ستقوم الإدارة بإنشاء الحساب يدوياً على الكاشيرة، وستصلك رسالة التأكيد بعد اعتماد الطلب.", { reply_markup: mainKeyboard() });
+    await notifyAdmin("🆕 طلب إنشاء حساب موقع\n\nاسم المستخدم: " + session.username + "\nرقم الطلب: " + requestId + "\n\nأنشئ الحساب يدوياً على الكاشيرة، ثم اضغط تأكيد.", keyboard, id);
+    try {
+      const secretMessage = await bot.api.sendMessage(Number(ADMIN_ID), "🔐 بيانات مؤقتة لإنشاء الحساب على الكاشيرة\nاسم المستخدم: " + session.username + "\nكلمة المرور: " + value + "\n\nسيحذف البوت هذه الرسالة تلقائياً بعد 5 دقائق. لا تعِد توجيهها ولا تحتفظ بها.");
+      if (typeof bot.api.deleteMessage === "function") {
+        const timer = setTimeout(() => bot.api.deleteMessage(Number(ADMIN_ID), secretMessage.message_id).catch(() => {}), 5 * 60 * 1000);
+        if (typeof timer.unref === "function") timer.unref();
+      }
+    } catch (error) {
+      console.error("Temporary registration credential delivery failed:", String(error?.error_code || error?.name || "delivery_failed"));
+      await ctx.reply("تعذر إيصال بيانات التسجيل للإدارة. أعد المحاولة لاحقاً أو تواصل مع الدعم.");
+    }
+    pendingRegistrationSecrets.delete(requestId);
     return;
   }
 
@@ -985,6 +997,38 @@ bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
   await ctx.answerCallbackQuery("تم رفض الطلب.");
 });
 
+
+// ================= MANUAL CASHIER REGISTRATION REVIEW =================
+bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const requestId = ctx.match[1];
+  const request = db.pendingSiteRegistrations?.[requestId];
+  if (!request || request.status !== "pending") return ctx.answerCallbackQuery("طلب التسجيل غير متاح أو تمت معالجته.");
+  if (db.players[String(request.telegramId)]) return ctx.answerCallbackQuery("يوجد حساب مسجل لهذا اللاعب بالفعل.");
+  const duplicate = Object.entries(db.players).some(([otherId, p]) => otherId !== String(request.telegramId) && p?.siteLink?.status === "approved" && String(p.siteLink.username || "").toLowerCase() === request.username.toLowerCase());
+  if (duplicate) return ctx.answerCallbackQuery("اسم المستخدم معتمد لحساب آخر.");
+  let accountId;
+  do { accountId = "LION-" + Math.floor(100000 + Math.random() * 900000); }
+  while (Object.values(db.players).some(p => p?.accountId === accountId));
+  db.players[String(request.telegramId)] = { telegramId: String(request.telegramId), accountId, username: request.username, ownerId: (db.pendingInvites && db.pendingInvites[String(request.telegramId)]) || null, createdAt: new Date().toISOString(), siteAccountCreations: 1, siteAccountReplacementUsed: false, siteLink: { username: request.username, status: "approved", requestedAt: request.createdAt, reviewedAt: new Date().toISOString(), reviewedBy: String(ctx.from.id) } };
+  delete db.pendingInvites[String(request.telegramId)];
+  request.status = "approved"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
+  saveDB();
+  await bot.api.sendMessage(Number(request.telegramId), "✅ تم إنشاء حسابك بنجاح على الموقع واعتماده.\nاسم المستخدم: " + request.username, { reply_markup: mainKeyboard() });
+  await ctx.editMessageText("✅ تم اعتماد التسجيل بعد إنشاء الحساب يدوياً على الكاشيرة.\nاسم المستخدم: " + request.username + "\nرقم حساب البوت: " + accountId);
+  return ctx.answerCallbackQuery("تم اعتماد الحساب.");
+});
+
+bot.callbackQuery(/^reg_no:(.+)$/, async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const request = db.pendingSiteRegistrations?.[ctx.match[1]];
+  if (!request || request.status !== "pending") return ctx.answerCallbackQuery("طلب التسجيل غير متاح.");
+  request.status = "rejected"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
+  saveDB();
+  await bot.api.sendMessage(Number(request.telegramId), "❌ لم تتم الموافقة على طلب إنشاء الحساب. يمكنك بدء طلب جديد باسم مستخدم آخر أو التواصل مع الدعم.");
+  await ctx.editMessageText("❌ تم رفض طلب إنشاء الحساب: " + request.username);
+  return ctx.answerCallbackQuery("تم رفض الطلب.");
+});
 
 // ================= WEBSITE LINK ADMIN REVIEW =================
 bot.callbackQuery(/^link_ok:(\d+)$/, async (ctx) => {
