@@ -5,6 +5,7 @@ const path = require("path");
 const { validatePaymentReference } = require("./payment-reference");
 const sitePolicy = require("./site-account-policy");
 const transactionPolicy = require("./transaction-policy");
+const { appendAuditEvent } = require("./audit-log");
 
 // ================= CONFIG =================
 
@@ -58,6 +59,7 @@ if (!db.players || typeof db.players !== "object" || Array.isArray(db.players)) 
   process.exit(1);
 }
 
+db.audit = Array.isArray(db.audit) ? db.audit : [];
 db.pendingInvites = db.pendingInvites || {};
 db.support = db.support || {};
 db.acceptedTerms = db.acceptedTerms || {};
@@ -65,6 +67,10 @@ db.outbox = db.outbox || {};
 db.inbox = db.inbox || {};
 db.counters = db.counters || { deposit: 1000, withdrawal: 2000 };
 if (!Number.isInteger(db.counters.outbox)) db.counters.outbox = 0;
+
+function recordAdminDecision(entityType, requestId, action, actorId, occurredAt) {
+  return appendAuditEvent(db, { entityType, requestId, action, actorId, occurredAt });
+}
 
 // Keep the last successfully persisted snapshot so a failed write cannot leave
 // uncommitted transaction mutations active in memory.
@@ -938,6 +944,7 @@ bot.callbackQuery(/^dep_ok:(.+)$/, async (ctx) => {
   const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "completed" });
   if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
   Object.assign(request, transition.request);
+  recordAdminDecision("deposit", request.id, "completed", ctx.from.id, request.processedAt);
   queueTransactionNotification(request.telegramId,
     `✅ تم تأكيد الشحن بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
@@ -964,6 +971,7 @@ bot.callbackQuery(/^dep_no:(.+)$/, async (ctx) => {
   const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "rejected" });
   if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
   Object.assign(request, transition.request);
+  recordAdminDecision("deposit", request.id, "rejected", ctx.from.id, request.processedAt);
   queueTransactionNotification(request.telegramId,
     `❌ تم رفض طلب الشحن.\nرقم الطلب: ${request.id}\nيرجى التواصل مع الدعم.`);
   saveDB();
@@ -985,6 +993,7 @@ bot.callbackQuery(/^wd_ok:(.+)$/, async (ctx) => {
   const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "completed" });
   if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
   Object.assign(request, transition.request);
+  recordAdminDecision("withdrawal", request.id, "completed", ctx.from.id, request.processedAt);
   queueTransactionNotification(request.telegramId,
     `✅ تم تحويل المبلغ بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
@@ -1010,6 +1019,7 @@ bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
   const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "rejected" });
   if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
   Object.assign(request, transition.request);
+  recordAdminDecision("withdrawal", request.id, "rejected", ctx.from.id, request.processedAt);
   queueTransactionNotification(request.telegramId,
     `❌ تم رفض طلب السحب من الموقع.\nرقم الطلب: ${request.id}\nيرجى مراجعة الإدارة.`);
   saveDB();
@@ -1047,6 +1057,7 @@ bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
   if (!approval.ok) return ctx.answerCallbackQuery("لا توجد فرصة متاحة لاعتماد حساب إضافي.");
   delete db.pendingInvites[String(request.telegramId)];
   request.status = "approved"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
+  recordAdminDecision("cashier_registration", request.id, "approved", ctx.from.id, request.reviewedAt);
   saveDB();
   await bot.api.sendMessage(Number(request.telegramId), "✅ تم إنشاء حسابك بنجاح على الموقع واعتماده.\nاسم المستخدم: " + request.username, { reply_markup: mainKeyboard() });
   await ctx.editMessageText("✅ تم اعتماد التسجيل بعد إنشاء الحساب يدوياً على الكاشيرة.\nاسم المستخدم: " + request.username + "\nرقم حساب البوت: " + player.accountId);
@@ -1058,6 +1069,7 @@ bot.callbackQuery(/^reg_no:(.+)$/, async ctx => {
   const request = db.pendingSiteRegistrations?.[ctx.match[1]];
   if (!request || request.status !== "pending") return ctx.answerCallbackQuery("طلب التسجيل غير متاح.");
   request.status = "rejected"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
+  recordAdminDecision("cashier_registration", request.id, "rejected", ctx.from.id, request.reviewedAt);
   saveDB();
   await bot.api.sendMessage(Number(request.telegramId), "❌ لم تتم الموافقة على طلب إنشاء الحساب. يمكنك بدء طلب جديد باسم مستخدم آخر أو التواصل مع الدعم.");
   await ctx.editMessageText("❌ تم رفض طلب إنشاء الحساب: " + request.username);
@@ -1078,6 +1090,7 @@ bot.callbackQuery(/^link_ok:(\d+)$/, async (ctx) => {
   if (alreadyLinked) return ctx.answerCallbackQuery("اسم المستخدم مربوط بحساب آخر بالفعل.");
   const result = sitePolicy.approveSiteAccount(player, ctx.from.id);
   if (!result.ok) return ctx.answerCallbackQuery("لا توجد فرصة متاحة لاعتماد حساب آخر.");
+  recordAdminDecision("site_link", "LINK-" + String(db.audit.length + 1).padStart(6, "0"), "approved", ctx.from.id, player.siteLink.reviewedAt);
   saveDB();
   await bot.api.sendMessage(
     Number(id),
@@ -1096,6 +1109,7 @@ bot.callbackQuery(/^link_no:(\d+)$/, async (ctx) => {
   player.siteLink.status = "rejected";
   player.siteLink.reviewedAt = new Date().toISOString();
   player.siteLink.reviewedBy = String(ctx.from.id);
+  recordAdminDecision("site_link", "LINK-" + String(db.audit.length + 1).padStart(6, "0"), "rejected", ctx.from.id, player.siteLink.reviewedAt);
   saveDB();
   await bot.api.sendMessage(
     Number(id),
@@ -1171,6 +1185,21 @@ bot.command("inbox", async (ctx) => {
   await ctx.reply(lines.join("\n"));
 });
 
+// Read-only audit history. Only request references and administrator decisions are shown.
+bot.command("audit", async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  const events = (Array.isArray(db.audit) ? db.audit : []).slice(-20).reverse();
+  if (!events.length) return ctx.reply("سجل التدقيق فارغ حالياً.");
+  const labels = { deposit: "شحن", withdrawal: "سحب", cashier_registration: "إنشاء حساب", site_link: "ربط حساب" };
+  const actions = { completed: "تأكيد تنفيذ", rejected: "رفض", approved: "موافقة" };
+  const lines = events.map(event =>
+    "• " + event.id + " | " + (labels[event.entityType] || event.entityType) +
+    " | " + event.requestId + " | " + (actions[event.action] || event.action) +
+    " | المسؤول: " + event.actorId + " | " + event.occurredAt
+  );
+  await ctx.reply("سجل التدقيق — آخر " + events.length + " قرار إداري:\n\n" + lines.join("\n"));
+});
+
 // Read-only operational queues. Sensitive player identifiers, site usernames,
 // payment proofs, and withdrawal destinations are deliberately excluded.
 bot.command("queues", async (ctx) => {
@@ -1232,7 +1261,7 @@ bot.command("admin", async (ctx) => {
     `طلبات الشحن المعلقة: ${deposits}\n` +
     `طلبات السحب المعلقة: ${withdrawals}\n` +
     `طلبات إنشاء الحساب المعلقة: ${registrations}\n\n` +
-    `للتفاصيل استخدم /queues`
+    `للتفاصيل استخدم /queues و /audit`
   );
 });
 

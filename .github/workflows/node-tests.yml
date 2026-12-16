@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/website-account-linking
+      - feature/admin-audit-trail
       - test/transaction-policy-layer
   pull_request:
     branches:
@@ -32,5 +33,6 @@ jobs:
           node --check payment-reference.js
           node --check site-account-policy.js
           node --check transaction-policy.js
+          node --check audit-log.js
       - name: Run tests
         run: npm test
