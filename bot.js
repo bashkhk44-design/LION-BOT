@@ -662,6 +662,8 @@ bot.on("message:text", async (ctx, next) => {
   }
 
   if (session.step === "register_password") {
+    // Remove the player's plaintext password message from the chat when Telegram permits it.
+    try { if (ctx.api?.deleteMessage && ctx.chat?.id != null) await ctx.api.deleteMessage(ctx.chat.id, ctx.message.message_id); } catch (_) {}
     if (value.length < 8 || value.length > 72) return ctx.reply("كلمة المرور يجب أن تكون بين 8 و72 خانة.");
     if (!sitePolicy.validSiteUsername(session.username)) { sessions.delete(ctx.from.id); return ctx.reply("انتهت جلسة التسجيل. ابدأ من جديد."); }
     db.pendingSiteRegistrations = db.pendingSiteRegistrations || {};
