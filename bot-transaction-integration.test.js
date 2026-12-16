@@ -909,7 +909,8 @@ test("admin decisions are persisted to a private audit trail without player or p
     ["cashier_registration", "REG-3001", "rejected"]
   ]);
   assert.ok(stored.audit.every(event => event.actorId === "9001" && event.occurredAt));
-  assert.doesNotMatch(JSON.stringify(stored.audit), /synthetic-private-proof|SyntheticAuditUser|3001|1001/);
+  assert.doesNotMatch(JSON.stringify(stored.audit), /synthetic-private-proof|SyntheticAuditUser|"telegramId"|"proof"|"address"/);
+  assert.ok(stored.audit.every(event => event.telegramId === undefined && event.proof === undefined && event.address === undefined));
 
   const auditCommand = bot.commandHandlers.find(entry => entry.name === "audit");
   assert.ok(auditCommand);
@@ -921,7 +922,7 @@ test("admin decisions are persisted to a private audit trail without player or p
   assert.equal(adminView.replies.length, 1);
   assert.match(adminView.replies[0].message, /DEP-1001/);
   assert.match(adminView.replies[0].message, /REG-3001/);
-  assert.doesNotMatch(adminView.replies[0].message, /SyntheticAuditUser|synthetic-private-proof|1001|3001/);
+  assert.doesNotMatch(adminView.replies[0].message, /SyntheticAuditUser|synthetic-private-proof|Telegram ID|عنوان الاستلام/);
 });
 
 test.after(() => {
