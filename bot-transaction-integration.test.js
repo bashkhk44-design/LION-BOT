@@ -156,8 +156,11 @@ async function message(bot, text, userId = 1001) {
 
 async function callback(bot, data, userId) {
   const entry = bot.callbackHandlers.find(({ trigger }) => {
-    trigger.lastIndex = 0;
-    return trigger.test(data);
+    if (trigger instanceof RegExp) {
+      trigger.lastIndex = 0;
+      return trigger.test(data);
+    }
+    return trigger === data;
   });
   assert.ok(entry, "missing callback handler for " + data);
   const ctx = context("", userId);
