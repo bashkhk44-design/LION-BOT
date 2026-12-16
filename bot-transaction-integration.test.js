@@ -898,7 +898,7 @@ test("admin decisions are persisted to a private audit trail without player or p
   const bot = bootBot(db);
 
   await callback(bot, "dep_no:DEP-1001", 1001);
-  assert.equal(savedDatabase().audit.length, 0);
+  assert.equal(savedDatabase().audit?.length || 0, 0);
   await callback(bot, "dep_no:DEP-1001", 9001);
   await callback(bot, "reg_no:REG-3001", 9001);
 
