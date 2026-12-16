@@ -58,6 +58,8 @@ class FakeBot {
     this.eventHandlers = [];
     this.callbackHandlers = [];
     this.commandHandlers = [];
+    this.middlewareHandlers = [];
+    this.recoveredUpdates = [];
     this.sentMessages = [];
     this.nextMessageId = 500;
     this.api = {
@@ -76,6 +78,19 @@ class FakeBot {
   on(event, handler) { this.eventHandlers.push({ event, handler }); }
   callbackQuery(trigger, handler) { this.callbackHandlers.push({ trigger, handler }); }
   command(name, handler) { this.commandHandlers.push({ name, handler }); }
+  use(handler) { this.middlewareHandlers.push(handler); }
+  async handleUpdate(update) {
+    this.recoveredUpdates.push(update);
+    const ctx = { update, state: {} };
+    let index = -1;
+    const run = async () => {
+      index += 1;
+      if (index < this.middlewareHandlers.length) {
+        await this.middlewareHandlers[index](ctx, run);
+      }
+    };
+    await run();
+  }
   catch() {}
   start(options) { this.startOptions = options; }
 }
@@ -420,6 +435,100 @@ test("admin decision and player notification outbox entry roll back together on 
   assert.equal(Object.keys(afterRetry.outbox).length, 2);
   assert.equal(afterRetry.outbox["OUT-2"].status, "sent");
   assert.equal(bot.sentMessages.length, sendsBefore + 1);
+});
+
+
+test("durable inbox marks successful updates completed and suppresses duplicate update ids", async () => {
+  const bot = bootBot();
+  const middleware = bot.middlewareHandlers[0];
+  assert.equal(typeof middleware, "function");
+  let executions = 0;
+  const ctx = {
+    update: {
+      update_id: 71001,
+      message: {
+        message_id: 1,
+        date: 1797465600,
+        text: "synthetic inbox test",
+        chat: { id: 1001, type: "private" },
+        from: { id: 1001, is_bot: false, first_name: "Synthetic" }
+      }
+    },
+    state: {}
+  };
+
+  await middleware(ctx, async () => { executions += 1; });
+  let record = savedDatabase().inbox["71001"];
+  assert.equal(record.status, "completed");
+  assert.equal(Object.hasOwn(record, "update"), false);
+  assert.equal(executions, 1);
+
+  await middleware(ctx, async () => { executions += 1; });
+  assert.equal(executions, 1);
+  assert.equal(savedDatabase().inbox["71001"].status, "completed");
+});
+
+test("failed inbox updates retain their payload and are not blindly replayed after restart", async () => {
+  let bot = bootBot();
+  const middleware = bot.middlewareHandlers[0];
+  const ctx = {
+    update: {
+      update_id: 71002,
+      message: {
+        message_id: 2,
+        date: 1797465600,
+        text: "synthetic interrupted update",
+        chat: { id: 1001, type: "private" },
+        from: { id: 1001, is_bot: false, first_name: "Synthetic" }
+      }
+    },
+    state: {}
+  };
+
+  await assert.rejects(
+    middleware(ctx, async () => { throw new Error("synthetic handler interruption"); }),
+    /synthetic handler interruption/
+  );
+  let record = savedDatabase().inbox["71002"];
+  assert.equal(record.status, "failed");
+  assert.equal(record.update.update_id, 71002);
+
+  bot = bootBot(savedDatabase());
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+  assert.equal(bot.recoveredUpdates.length, 0);
+  record = savedDatabase().inbox["71002"];
+  assert.equal(record.status, "failed");
+  assert.equal(record.update.update_id, 71002);
+});
+
+test("inbox recovers an update that was durably received but not yet started", async () => {
+  const db = syntheticDatabase();
+  db.inbox = {
+    "71003": {
+      updateId: 71003,
+      status: "received",
+      receivedAt: "2026-12-16T00:00:00.000Z",
+      update: {
+        update_id: 71003,
+        message: {
+          message_id: 3,
+          date: 1797465600,
+          text: "synthetic pre-processing update",
+          chat: { id: 1001, type: "private" },
+          from: { id: 1001, is_bot: false, first_name: "Synthetic" }
+        }
+      }
+    }
+  };
+
+  const bot = bootBot(db);
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+
+  assert.equal(bot.recoveredUpdates.length, 1);
+  assert.equal(bot.recoveredUpdates[0].update_id, 71003);
+  const record = savedDatabase().inbox["71003"];
+  assert.equal(record.status, "completed");
+  assert.equal(Object.hasOwn(record, "update"), false);
 });
 
 test.after(() => {
