@@ -17,6 +17,8 @@ let databaseText = "";
 let temporaryDatabaseText = "";
 let failDatabaseWrite = false;
 let failDatabaseRename = false;
+let failDatabaseRenameOnCall = null;
+let databaseRenameCalls = 0;
 let failNextTelegramSend = false;
 
 fs.existsSync = function (filePath) {
@@ -37,7 +39,10 @@ fs.writeFileSync = function (filePath, data, ...args) {
 };
 fs.renameSync = function (from, to) {
   if (from === databasePath + ".tmp" && to === databasePath) {
-    if (failDatabaseRename) throw new Error("synthetic database rename failure");
+    databaseRenameCalls += 1;
+    if (failDatabaseRename || databaseRenameCalls === failDatabaseRenameOnCall) {
+      throw new Error("synthetic database rename failure");
+    }
     databaseText = temporaryDatabaseText;
     temporaryDatabaseText = "";
     return;
@@ -81,12 +86,25 @@ class FakeBot {
   use(handler) { this.middlewareHandlers.push(handler); }
   async handleUpdate(update) {
     this.recoveredUpdates.push(update);
-    const ctx = { update, state: {} };
+    const callbackData = update.callback_query?.data;
+    const callbackEntry = callbackData == null ? null : this.callbackHandlers.find(({ trigger }) => {
+      if (trigger instanceof RegExp) {
+        trigger.lastIndex = 0;
+        return trigger.test(callbackData);
+      }
+      return trigger === callbackData;
+    });
+    const ctx = context("", update.callback_query?.from?.id || update.message?.from?.id || 0);
+    ctx.update = update;
+    ctx.state = {};
+    if (callbackEntry) ctx.match = callbackEntry.trigger.exec(callbackData);
     let index = -1;
     const run = async () => {
       index += 1;
       if (index < this.middlewareHandlers.length) {
         await this.middlewareHandlers[index](ctx, run);
+      } else if (callbackEntry) {
+        await callbackEntry.handler(ctx);
       }
     };
     await run();
@@ -124,6 +142,8 @@ function syntheticDatabase() {
 function bootBot(initialDatabase = syntheticDatabase()) {
   databaseText = JSON.stringify(initialDatabase);
   temporaryDatabaseText = "";
+  databaseRenameCalls = 0;
+  failDatabaseRenameOnCall = null;
   process.env.TELEGRAM_BOT_TOKEN = "synthetic-test-token";
   process.env.ADMIN_ID = "9001";
 
@@ -531,6 +551,59 @@ test("inbox recovers an update that was durably received but not yet started", a
   assert.equal(Object.hasOwn(record, "update"), false);
 });
 
+test("transaction committed before inbox completion is parked and never replayed after restart", async () => {
+  let bot = bootBot();
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "1900");
+  await message(bot, "998877665");
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "pending");
+
+  const update = {
+    update_id: 71020,
+    callback_query: {
+      id: "synthetic-callback-71020",
+      from: { id: 9001, is_bot: false, first_name: "SyntheticAdmin" },
+      chat_instance: "synthetic-chat",
+      data: "dep_ok:DEP-1001",
+      message: {
+        message_id: 42,
+        date: 1797465600,
+        chat: { id: 9001, type: "private" },
+        text: "Synthetic deposit review"
+      }
+    }
+  };
+
+  // Five writes cover Inbox receipt/processing, the business decision,
+  // and the Outbox sending/sent transitions. Fail the sixth (Inbox completion).
+  failDatabaseRenameOnCall = 6;
+  await assert.rejects(bot.handleUpdate(update), /synthetic database rename failure/);
+  let persisted = savedDatabase();
+  assert.equal(persisted.deposits["DEP-1001"].status, "completed");
+  assert.equal(persisted.outbox["OUT-1"].status, "sent");
+  assert.equal(persisted.inbox["71020"].status, "failed");
+  assert.equal(bot.sentMessages.length, 1);
+
+  // Model a hard stop at this boundary: durable Inbox state remains processing.
+  persisted.inbox["71020"].status = "processing";
+  delete persisted.inbox["71020"].lastError;
+  databaseText = JSON.stringify(persisted);
+
+  bot = bootBot(persisted);
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+  assert.equal(bot.recoveredUpdates.length, 0);
+  assert.equal(savedDatabase().inbox["71020"].status, "processing");
+
+  await bot.handleUpdate(update);
+  const afterDuplicate = savedDatabase();
+  assert.equal(afterDuplicate.deposits["DEP-1001"].status, "completed");
+  assert.equal(afterDuplicate.outbox["OUT-1"].status, "sent");
+  assert.equal(afterDuplicate.outbox["OUT-1"].attempts, 1);
+  assert.equal(bot.sentMessages.length, 0);
+  assert.equal(afterDuplicate.inbox["71020"].status, "processing");
+});
+
 test("admin inbox command reports parked updates without replaying or mutating them", async () => {
   const db = syntheticDatabase();
   db.inbox = {
@@ -592,6 +665,8 @@ test.after(() => {
   fs.renameSync = originalFs.renameSync;
   failDatabaseWrite = false;
   failDatabaseRename = false;
+  failDatabaseRenameOnCall = null;
+  databaseRenameCalls = 0;
   failNextTelegramSend = false;
   delete process.env.TELEGRAM_BOT_TOKEN;
   delete process.env.ADMIN_ID;
