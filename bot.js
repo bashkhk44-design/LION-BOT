@@ -650,7 +650,7 @@ bot.on("message:text", async (ctx, next) => {
 
   // Registration: collect only a bot display name; never request a password.
   if (session.step === "register_username") {
-    if (db.players[id]) { sessions.delete(ctx.from.id); return ctx.reply("لديك حساب مسجل مسبقاً."); }
+    if (player?.siteLink?.status === "approved") { sessions.delete(ctx.from.id); return ctx.reply("لديك حساب موقع معتمد مسبقاً.", { reply_markup: mainKeyboard() }); }
     if (!sitePolicy.validSiteUsername(value)) return ctx.reply("اسم المستخدم يجب أن يتكون من 3 إلى 40 حرفاً إنجليزياً فقط، دون أرقام أو مسافات أو رموز.");
     const normalized = value.toLowerCase();
     const duplicate = Object.values(db.players).some(p => p?.siteLink?.username?.toLowerCase() === normalized && p.siteLink.status !== "rejected") ||
@@ -671,13 +671,13 @@ bot.on("message:text", async (ctx, next) => {
     sessions.delete(ctx.from.id);
     const keyboard = new InlineKeyboard().text("✅ تم إنشاء الحساب على الكاشيرة", "reg_ok:" + requestId).text("❌ رفض الطلب", "reg_no:" + requestId);
     await ctx.reply("تم استلام طلبك. ستقوم الإدارة بإنشاء الحساب يدوياً على الكاشيرة، وستصلك رسالة التأكيد بعد اعتماد الطلب.", { reply_markup: mainKeyboard() });
-    await notifyAdmin("🆕 طلب إنشاء حساب موقع\n\nاسم المستخدم: " + session.username + "\nرقم الطلب: " + requestId + "\n\nأنشئ الحساب يدوياً على الكاشيرة، ثم اضغط تأكيد.", keyboard, id);
     try {
       const secretMessage = await bot.api.sendMessage(Number(ADMIN_ID), "🔐 بيانات مؤقتة لإنشاء الحساب على الكاشيرة\nاسم المستخدم: " + session.username + "\nكلمة المرور: " + value + "\n\nسيحذف البوت هذه الرسالة تلقائياً بعد 5 دقائق. لا تعِد توجيهها ولا تحتفظ بها.");
       if (typeof bot.api.deleteMessage === "function") {
         const timer = setTimeout(() => bot.api.deleteMessage(Number(ADMIN_ID), secretMessage.message_id).catch(() => {}), 5 * 60 * 1000);
         if (typeof timer.unref === "function") timer.unref();
       }
+      await notifyAdmin("🆕 طلب إنشاء حساب موقع\n\nاسم المستخدم: " + session.username + "\nرقم الطلب: " + requestId + "\n\nأنشئ الحساب يدوياً على الكاشيرة، ثم اضغط تأكيد.", keyboard, id);
     } catch (error) {
       console.error("Temporary registration credential delivery failed:", String(error?.error_code || error?.name || "delivery_failed"));
       await ctx.reply("تعذر إيصال بيانات التسجيل للإدارة. أعد المحاولة لاحقاً أو تواصل مع الدعم.");
