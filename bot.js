@@ -404,7 +404,29 @@ bot.command("id", async (ctx) => {
 // ================= BOT COMMANDS =================
 
 bot.command("help", async (ctx) => {
-  await ctx.reply("🦅 ماسا إيغل بيت\n\n/account - حسابي ومعلومات العضوية\n/deposit - طلب شحن حساب الموقع\n/withdraw - طلب سحب من حساب الموقع\n/support - التواصل مع الدعم", { reply_markup: mainKeyboard(ctx.from.id) });
+  await ctx.reply("🦅 ماسا إيغل بيت\n\n/account - حسابي ومعلومات العضوية\n/history - سجل طلباتي\n/deposit - طلب شحن حساب الموقع\n/withdraw - طلب سحب من حساب الموقع\n/support - التواصل مع الدعم", { reply_markup: mainKeyboard(ctx.from.id) });
+});
+
+bot.command("history", async (ctx) => {
+  const id = String(ctx.from.id);
+  const entries = [
+    ...Object.values(db.deposits || {}).filter(item => String(item.telegramId) === id).map(item => ({ ...item, kind: "شحن" })),
+    ...Object.values(db.withdrawals || {}).filter(item => String(item.telegramId) === id).map(item => ({ ...item, kind: "سحب" }))
+  ].sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || ""))).slice(0, 10);
+
+  if (!entries.length) {
+    return ctx.reply("📋 لا توجد لديك طلبات شحن أو سحب سابقة.", { reply_markup: mainKeyboard() });
+  }
+
+  const statusLabels = { pending: "قيد المراجعة", completed: "مكتمل", rejected: "مرفوض" };
+  const lines = entries.map(item => {
+    const date = item.createdAt ? String(item.createdAt).slice(0, 10) : "غير محدد";
+    const amount = Number.isFinite(item.amount) ? money(item.amount, item.currency) : "غير محدد";
+    const status = statusLabels[item.status] || "غير معروف";
+    const fee = item.kind === "سحب" && Number.isFinite(item.fee) ? "\nالعمولة: " + money(item.fee, item.currency) + " | الصافي: " + money(item.net, item.currency) : "";
+    return item.kind + " | " + item.id + "\nالمبلغ: " + amount + fee + "\nالحالة: " + status + "\nالتاريخ: " + date;
+  });
+  return ctx.reply("📋 آخر " + entries.length + " طلبات لديك:\n\n" + lines.join("\n\n"), { reply_markup: mainKeyboard() });
 });
 
 bot.command("account", async (ctx) => {
