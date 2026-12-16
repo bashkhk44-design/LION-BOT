@@ -765,7 +765,7 @@ test("password-entry Telegram updates bypass durable inbox persistence", async (
   let passed = false;
   await middleware(ctx, async () => { passed = true; });
   assert.equal(passed, true);
-  assert.equal(savedDatabase().inbox["71999"], undefined);
+  assert.equal(savedDatabase().inbox?.["71999"], undefined);
   assert.doesNotMatch(JSON.stringify(savedDatabase()), new RegExp(secret));
 });
 
