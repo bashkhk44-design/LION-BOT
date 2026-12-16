@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { summarizeInboxRecord } = require("./inbox-diagnostics");
 const Module = require("node:module");
 
 const originalFs = {
@@ -724,7 +725,12 @@ test("admin inbox command reports parked updates without replaying or mutating t
   assert.match(report, /Completed: 1/);
   assert.match(report, /#71010 \[failed\]/);
   assert.match(report, /#71011 \[processing\]/);
-  assert.doesNotMatch(report, /secret update body|another private body/);
+  assert.match(report, /Received: 2026-12-16T00:00:00.000Z/);
+  assert.match(report, /Started: unknown/);
+  assert.match(report, /Payload retained: yes/);
+  assert.match(report, /Update types: message/);
+  assert.match(report, /Last error: SyntheticFailure/);
+  assert.doesNotMatch(report, /secret update body|another private body|pending recovery body/);
   assert.equal(JSON.stringify(savedDatabase()), before);
   assert.equal(bot.recoveredUpdates.length, 0);
 });
