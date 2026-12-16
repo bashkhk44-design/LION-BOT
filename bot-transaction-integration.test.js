@@ -583,13 +583,19 @@ test("transaction committed before inbox completion is parked and never replayed
 
   // Fail only when the durable candidate contains both the committed
   // business decision and the Inbox completed marker.
+  const messagesBeforeDecision = bot.sentMessages.length;
   failInboxCompletionWrite = true;
   await assert.rejects(bot.handleUpdate(update), /synthetic database rename failure/);
   let persisted = savedDatabase();
   assert.equal(persisted.deposits["DEP-1001"].status, "completed");
-  assert.equal(persisted.outbox["OUT-1"].status, "sent");
   assert.equal(persisted.inbox["71020"].status, "failed");
-  assert.equal(bot.sentMessages.length, 1);
+  const playerNotice = Object.values(persisted.outbox).find(item =>
+    item.text.includes("تم تأكيد الشحن بنجاح")
+  );
+  assert.ok(playerNotice);
+  assert.equal(playerNotice.status, "sent");
+  assert.equal(playerNotice.attempts, 1);
+  assert.equal(bot.sentMessages.length, messagesBeforeDecision + 1);
 
   // Model a hard stop at this boundary: durable Inbox state remains processing.
   persisted.inbox["71020"].status = "processing";
@@ -604,8 +610,9 @@ test("transaction committed before inbox completion is parked and never replayed
   await bot.handleUpdate(update);
   const afterDuplicate = savedDatabase();
   assert.equal(afterDuplicate.deposits["DEP-1001"].status, "completed");
-  assert.equal(afterDuplicate.outbox["OUT-1"].status, "sent");
-  assert.equal(afterDuplicate.outbox["OUT-1"].attempts, 1);
+  const persistedPlayerNotice = afterDuplicate.outbox[playerNotice.id];
+  assert.equal(persistedPlayerNotice.status, "sent");
+  assert.equal(persistedPlayerNotice.attempts, 1);
   assert.equal(bot.sentMessages.length, 0);
   assert.equal(afterDuplicate.inbox["71020"].status, "processing");
 });
