@@ -17,6 +17,7 @@ let databaseText = "";
 let temporaryDatabaseText = "";
 let failDatabaseWrite = false;
 let failDatabaseRename = false;
+let failNextTelegramSend = false;
 
 fs.existsSync = function (filePath) {
   if (filePath === databasePath) return true;
@@ -61,6 +62,10 @@ class FakeBot {
     this.nextMessageId = 500;
     this.api = {
       sendMessage: async (chatId, text, options) => {
+        if (failNextTelegramSend) {
+          failNextTelegramSend = false;
+          throw new Error("synthetic Telegram delivery failure");
+        }
         this.sentMessages.push({ chatId, text, options });
         return { message_id: this.nextMessageId++ };
       }
@@ -72,7 +77,7 @@ class FakeBot {
   callbackQuery(trigger, handler) { this.callbackHandlers.push({ trigger, handler }); }
   command(name, handler) { this.commandHandlers.push({ name, handler }); }
   catch() {}
-  start() {}
+  start(options) { this.startOptions = options; }
 }
 FakeBot.last = null;
 
@@ -330,6 +335,93 @@ test("bot blocks withdrawal entry for a player without approved site account", a
   assert.equal(savedDatabase().withdrawals && Object.keys(savedDatabase().withdrawals).length, 0);
 });
 
+
+test("transaction notification is committed with its request and retried after restart", async () => {
+  let bot = bootBot();
+  failNextTelegramSend = true;
+
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "2200");
+  await message(bot, "123456789");
+
+  let db = savedDatabase();
+  assert.equal(db.deposits["DEP-1001"].status, "pending");
+  assert.equal(db.counters.deposit, 1001);
+  assert.equal(Object.keys(db.outbox).length, 1);
+  const queued = db.outbox["OUT-1"];
+  assert.equal(queued.status, "pending");
+  assert.equal(queued.attempts, 1);
+  assert.equal(queued.chatId, "9001");
+  assert.equal(bot.sentMessages.length, 0);
+
+  bot = bootBot(db);
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+
+  db = savedDatabase();
+  assert.equal(db.outbox["OUT-1"].status, "sent");
+  assert.equal(db.outbox["OUT-1"].attempts, 2);
+  assert.equal(db.support["500"], "1001");
+  assert.equal(bot.sentMessages.length, 1);
+  assert.match(bot.sentMessages[0].text, /طلب شحن جديد/);
+});
+
+test("interrupted sending outbox entries recover on startup", async () => {
+  const db = syntheticDatabase();
+  db.outbox = {
+    "OUT-9": {
+      id: "OUT-9",
+      chatId: "9001",
+      text: "Synthetic pending transaction notice",
+      options: {},
+      supportPlayerId: "1001",
+      status: "sending",
+      attempts: 1,
+      createdAt: "2026-12-16T00:00:00.000Z"
+    }
+  };
+  db.counters.outbox = 9;
+
+  const bot = bootBot(db);
+  assert.equal(savedDatabase().outbox["OUT-9"].status, "pending");
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+
+  const persisted = savedDatabase();
+  assert.equal(persisted.outbox["OUT-9"].status, "sent");
+  assert.equal(persisted.outbox["OUT-9"].attempts, 2);
+  assert.equal(persisted.support["500"], "1001");
+  assert.equal(bot.sentMessages.length, 1);
+});
+
+test("admin decision and player notification outbox entry roll back together on persistence failure", async () => {
+  const bot = bootBot();
+  await hear(bot, "💸 طلب سحب من الموقع");
+  await hear(bot, "الدولار");
+  await message(bot, "200");
+  await message(bot, "synthetic-wallet-address");
+
+  const before = savedDatabase();
+  const sendsBefore = bot.sentMessages.length;
+  failDatabaseRename = true;
+  await assert.rejects(
+    callback(bot, "wd_ok:WDR-2001", 9001),
+    /synthetic database rename failure/
+  );
+  failDatabaseRename = false;
+
+  const afterFailure = savedDatabase();
+  assert.equal(afterFailure.withdrawals["WDR-2001"].status, "pending");
+  assert.deepEqual(afterFailure.outbox, before.outbox);
+  assert.equal(bot.sentMessages.length, sendsBefore);
+
+  await callback(bot, "wd_ok:WDR-2001", 9001);
+  const afterRetry = savedDatabase();
+  assert.equal(afterRetry.withdrawals["WDR-2001"].status, "completed");
+  assert.equal(Object.keys(afterRetry.outbox).length, 2);
+  assert.equal(afterRetry.outbox["OUT-2"].status, "sent");
+  assert.equal(bot.sentMessages.length, sendsBefore + 1);
+});
+
 test.after(() => {
   fs.existsSync = originalFs.existsSync;
   fs.readFileSync = originalFs.readFileSync;
@@ -337,6 +429,7 @@ test.after(() => {
   fs.renameSync = originalFs.renameSync;
   failDatabaseWrite = false;
   failDatabaseRename = false;
+  failNextTelegramSend = false;
   delete process.env.TELEGRAM_BOT_TOKEN;
   delete process.env.ADMIN_ID;
 });
