@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { validatePaymentReference } = require("./payment-reference");
 const sitePolicy = require("./site-account-policy");
+const transactionPolicy = require("./transaction-policy");
 
 // ================= CONFIG =================
 
@@ -59,12 +60,174 @@ if (!db.players || typeof db.players !== "object" || Array.isArray(db.players)) 
 
 db.pendingInvites = db.pendingInvites || {};
 db.support = db.support || {};
+db.acceptedTerms = db.acceptedTerms || {};
+db.outbox = db.outbox || {};
+db.inbox = db.inbox || {};
+db.counters = db.counters || { deposit: 1000, withdrawal: 2000 };
+if (!Number.isInteger(db.counters.outbox)) db.counters.outbox = 0;
+
+// Keep the last successfully persisted snapshot so a failed write cannot leave
+// uncommitted transaction mutations active in memory.
+let lastPersistedDB = JSON.stringify(db);
 
 function saveDB() {
   const temp = DB_FILE + ".tmp";
-  fs.writeFileSync(temp, JSON.stringify(db, null, 2));
-  fs.renameSync(temp, DB_FILE);
+  const serialized = JSON.stringify(db, null, 2);
+  try {
+    fs.writeFileSync(temp, serialized);
+    fs.renameSync(temp, DB_FILE);
+    lastPersistedDB = serialized;
+  } catch (error) {
+    // Roll back the in-memory database to the last durable snapshot.
+    db = JSON.parse(lastPersistedDB);
+    throw error;
+  }
 }
+
+// Transaction notifications are persisted with their business-state change.
+// Delivery is at-least-once: a crash after Telegram accepts a message but
+// before "sent" is persisted can still cause a duplicate notification.
+function queueTransactionNotification(chatId, text, options = {}, supportPlayerId = null) {
+  const id = "OUT-" + (++db.counters.outbox);
+  db.outbox[id] = {
+    id,
+    chatId: String(chatId),
+    text,
+    options,
+    supportPlayerId: supportPlayerId == null ? null : String(supportPlayerId),
+    status: "pending",
+    attempts: 0,
+    createdAt: new Date().toISOString()
+  };
+  return id;
+}
+
+let outboxFlushRunning = false;
+
+async function flushTransactionOutbox() {
+  if (outboxFlushRunning) return;
+  outboxFlushRunning = true;
+  try {
+    for (const item of Object.values(db.outbox || {})) {
+      if (!item || item.status === "sent") continue;
+      if (item.status === "sending") item.status = "pending";
+      if (item.status !== "pending") continue;
+
+      item.status = "sending";
+      item.attempts = (Number(item.attempts) || 0) + 1;
+      item.lastAttemptAt = new Date().toISOString();
+      saveDB();
+
+      try {
+        const sent = await bot.api.sendMessage(
+          Number(item.chatId),
+          item.text,
+          item.options || {}
+        );
+        item.status = "sent";
+        item.sentAt = new Date().toISOString();
+        item.telegramMessageId = sent?.message_id ?? null;
+        delete item.lastError;
+        if (item.supportPlayerId && sent?.message_id != null) {
+          db.support[String(sent.message_id)] = item.supportPlayerId;
+        }
+        saveDB();
+      } catch (error) {
+        // saveDB may have rolled the in-memory object back; always re-read it.
+        const current = db.outbox?.[item.id];
+        if (current) {
+          current.status = "pending";
+          current.lastError = String(error?.error_code || error?.name || "delivery_failed").slice(0, 80);
+          saveDB();
+        }
+        break;
+      }
+    }
+  } finally {
+    outboxFlushRunning = false;
+  }
+}
+
+// Recover work interrupted while a message was being sent by the previous process.
+let recoveredOutbox = false;
+for (const item of Object.values(db.outbox)) {
+  if (item && item.status === "sending") {
+    item.status = "pending";
+    recoveredOutbox = true;
+  }
+}
+if (recoveredOutbox) saveDB();
+
+// Durable Telegram update inbox. Raw payloads are retained only while incomplete.
+async function recoverReceivedInboxUpdates() {
+  const pending = Object.values(db.inbox || {})
+    .filter(item => item && item.status === "received" && item.update)
+    .sort((a, b) => a.updateId - b.updateId);
+  for (const item of pending) {
+    try {
+      await bot.handleUpdate(item.update);
+    } catch (error) {
+      console.error("Inbox recovery stopped for update", item.updateId,
+        String(error?.error_code || error?.name || "processing_failed"));
+    }
+  }
+
+  const parked = Object.values(db.inbox || {})
+    .filter(item => item && (item.status === "processing" || item.status === "failed")).length;
+  if (parked) {
+    console.error("Inbox has", parked,
+      "interrupted/failed update(s) retained for manual review; they were not replayed.");
+  }
+}
+
+bot.use(async (ctx, next) => {
+  const update = ctx.update;
+  const updateId = update && update.update_id;
+  if (!Number.isSafeInteger(updateId)) return next();
+
+  const key = String(updateId);
+  const existing = db.inbox[key];
+  if (existing?.status === "completed") return;
+  if (existing && existing.status !== "received") {
+    console.error("Duplicate Telegram update is parked in inbox:", key, existing.status);
+    return;
+  }
+
+  if (!existing) {
+    db.inbox[key] = {
+      updateId,
+      status: "received",
+      receivedAt: new Date().toISOString(),
+      update
+    };
+    saveDB();
+  }
+
+  const current = db.inbox[key];
+  current.status = "processing";
+  current.startedAt = new Date().toISOString();
+  saveDB();
+
+  try {
+    await next();
+    const completed = db.inbox[key];
+    if (completed) {
+      completed.status = "completed";
+      completed.completedAt = new Date().toISOString();
+      delete completed.update;
+      delete completed.lastError;
+      saveDB();
+    }
+  } catch (error) {
+    const failed = db.inbox[key];
+    if (failed) {
+      failed.status = "failed";
+      failed.lastError = String(error?.error_code || error?.name || "processing_failed").slice(0, 80);
+      saveDB();
+    }
+    throw error;
+  }
+});
 
 // Legacy syp/usd fields are retained in storage for data preservation.
 // They are not read by the player interface or used for transactions.
@@ -386,6 +549,8 @@ bot.hears("💸 طلب سحب من الموقع", async (ctx) => {
 });
 
 bot.hears(["الليرة السورية", "الدولار"], async (ctx) => {
+  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
   const currency = ctx.message.text === "الليرة السورية"
     ? "SYP"
     : "USD";
@@ -548,7 +713,7 @@ bot.on("message:text", async (ctx, next) => {
   // Withdrawal amount
   if (session.step === "withdraw_amount") {
     const amount = Number(value);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000000) {
       return ctx.reply("أرسل مبلغاً صحيحاً.");
     }
 
@@ -617,42 +782,43 @@ async function createDeposit(ctx, session, proof) {
     return null;
   }
 
-  const validation = validatePaymentReference(session.method, proof);
-  if (!validation.valid) {
-    await ctx.reply(`رقم العملية غير صحيح. أرسل ${validation.required} أرقام بالضبط، دون حروف أو رموز.`);
-    return null;
-  }
-  proof = validation.value;
-
-  const duplicateReference = Object.values(db.deposits || {}).some(request => request.method === method.name && String(request.proof) === proof);
-  if (duplicateReference) {
-    sessions.delete(ctx.from.id);
-    await ctx.reply("رقم العملية مستخدم مسبقاً في طلب شحن آخر. راجع الإدارة إذا كان هناك خطأ.");
-    return null;
-  }
-
-  const requestId = "DEP-" + (++db.counters.deposit);
-
-  db.deposits[requestId] = {
-    id: requestId,
-    telegramId: id,
-    accountId: player.accountId,
-    siteUsername: player.siteLink.username,
-    ownerId: player.ownerId || null,
+  const requestId = "DEP-" + (db.counters.deposit + 1);
+  const result = transactionPolicy.buildDepositRequest({
+    player,
+    methodKey: session.method,
     amount: session.amount,
-    currency: method.currency,
-    method: method.name,
     proof,
-    status: "pending",
-    createdAt: new Date().toISOString()
-  };
+    existingDeposits: db.deposits,
+    requestId,
+    telegramId: id
+  });
+  if (!result.ok) {
+    sessions.delete(ctx.from.id);
+    const messages = {
+      invalid_payment_reference: "رقم العملية غير صحيح.",
+      duplicate_payment_reference: "رقم العملية مستخدم مسبقاً في طلب شحن آخر. راجع الإدارة إذا كان هناك خطأ.",
+      invalid_amount: "المبلغ غير صحيح."
+    };
+    await ctx.reply(messages[result.reason] || "تعذر إنشاء طلب الشحن. أعد المحاولة.");
+    return null;
+  }
 
-  saveDB();
-  sessions.delete(ctx.from.id);
+  db.counters.deposit += 1;
+  db.deposits[requestId] = result.request;
 
   const keyboard = new InlineKeyboard()
     .text("✅ تم تنفيذ الشحن على الموقع", `dep_ok:${requestId}`)
     .text("❌ رفض الشحن", `dep_no:${requestId}`);
+  const adminText =
+    `💳 طلب شحن جديد\n\n` +
+    `رقم الطلب: ${requestId}\n` +
+    `اللاعب: ${player.username}\n` +
+    `الطريقة: ${method.name}\n` +
+    `المبلغ: ${money(session.amount, method.currency)}\n` +
+    `الإثبات: ${result.request.proof}`;
+  queueTransactionNotification(ADMIN_ID, adminText, { reply_markup: keyboard }, id);
+  saveDB();
+  sessions.delete(ctx.from.id);
 
   await ctx.reply(
     `تم استلام طلب الشحن.\n\nرقم الطلب: ${requestId}\n` +
@@ -661,17 +827,7 @@ async function createDeposit(ctx, session, proof) {
     `سيتم إشعارك بعد تنفيذ الشحن على حسابك في الموقع.`,
     { reply_markup: mainKeyboard(ctx.from.id) }
   );
-
-  await notifyAdmin(
-    `💳 طلب شحن جديد\n\n` +
-    `رقم الطلب: ${requestId}\n` +
-    `اللاعب: ${player.username}\n` +
-    `الطريقة: ${method.name}\n` +
-    `المبلغ: ${money(session.amount, method.currency)}\n` +
-    `الإثبات: ${proof}`,
-    keyboard,
-      id
-  );
+  await flushTransactionOutbox();
 
   return requestId;
 }
@@ -681,62 +837,54 @@ async function createDeposit(ctx, session, proof) {
 async function createWithdrawal(ctx, session, address) {
   const id = String(ctx.from.id);
   const player = getPlayer(id);
-
-  const amount = session.amount;
-  const fee = session.fee;
-  const net = session.net;
-  const currency = session.currency;
-
   if (!player || !hasApprovedSiteAccount(id)) {
     sessions.delete(ctx.from.id);
     return ctx.reply("حساب الموقع غير مربوط أو لم تتم الموافقة عليه.");
   }
 
-  const requestId = "WDR-" + (++db.counters.withdrawal);
-
-  db.withdrawals[requestId] = {
-    id: requestId,
-    telegramId: id,
-    accountId: player.accountId,
-    siteUsername: player.siteLink.username,
-    ownerId: player.ownerId || null,
-    amount,
-    fee,
-    net,
-    currency,
+  const requestId = "WDR-" + (db.counters.withdrawal + 1);
+  const result = transactionPolicy.buildWithdrawalRequest({
+    player,
+    amount: session.amount,
+    currency: session.currency,
     address,
-    status: "pending",
-    createdAt: new Date().toISOString()
-  };
+    requestId,
+    telegramId: id
+  });
+  if (!result.ok) {
+    sessions.delete(ctx.from.id);
+    return ctx.reply("بيانات طلب السحب غير صحيحة. أعد بدء الطلب من القائمة.");
+  }
 
-  saveDB();
-  sessions.delete(ctx.from.id);
+  db.counters.withdrawal += 1;
+  db.withdrawals[requestId] = result.request;
 
+  const request = result.request;
   const keyboard = new InlineKeyboard()
     .text("✅ تم تنفيذ السحب على الموقع", `wd_ok:${requestId}`)
     .text("❌ رفض الطلب", `wd_no:${requestId}`);
+  const adminText =
+    `💸 طلب سحب جديد\n\n` +
+    `رقم الطلب: ${requestId}\n` +
+    `اللاعب: ${player.username}\n` +
+    `المبلغ: ${money(request.amount, request.currency)}\n` +
+    `العمولة: ${money(request.fee, request.currency)}\n` +
+    `الصافي: ${money(request.net, request.currency)}\n` +
+    `عنوان الاستلام: ${request.address}`;
+  queueTransactionNotification(ADMIN_ID, adminText, { reply_markup: keyboard }, id);
+  saveDB();
+  sessions.delete(ctx.from.id);
 
   await ctx.reply(
     `📋 تم استلام طلب السحب.\n\n` +
     `رقم الطلب: ${requestId}\n` +
-    `المبلغ المطلوب: ${money(amount, currency)}\n` +
-    `العمولة 15%: ${money(fee, currency)}\n` +
-    `المبلغ الصافي: ${money(net, currency)}\n\n` +
+    `المبلغ المطلوب: ${money(request.amount, request.currency)}\n` +
+    `العمولة 15%: ${money(request.fee, request.currency)}\n` +
+    `المبلغ الصافي: ${money(request.net, request.currency)}\n\n` +
     `الحالة: قيد المراجعة.\nسيتم إشعارك عند تنفيذ الطلب.`,
     { reply_markup: mainKeyboard(ctx.from.id) }
   );
-
-  await notifyAdmin(
-    `💸 طلب سحب جديد\n\n` +
-    `رقم الطلب: ${requestId}\n` +
-    `اللاعب: ${player.username}\n` +
-    `المبلغ: ${money(amount, currency)}\n` +
-    `العمولة: ${money(fee, currency)}\n` +
-    `الصافي: ${money(net, currency)}\n` +
-    `عنوان الاستلام: ${address}`,
-    keyboard,
-      id
-  );
+  await flushTransactionOutbox();
 }
 
 // ================= ADMIN CALLBACKS =================
@@ -750,17 +898,15 @@ bot.callbackQuery(/^dep_ok:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
   }
 
-  request.status = "completed";
-  request.processedAt = new Date().toISOString();
-
-  saveDB();
-
-  await bot.api.sendMessage(
-    Number(request.telegramId),
+  const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "completed" });
+  if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
+  Object.assign(request, transition.request);
+  queueTransactionNotification(request.telegramId,
     `✅ تم تأكيد الشحن بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
-    `المبلغ الذي أكدت الإدارة شحنه على الموقع: ${money(request.amount, request.currency)}`
-  );
+    `المبلغ الذي أكدت الإدارة شحنه على الموقع: ${money(request.amount, request.currency)}`);
+  saveDB();
+  await flushTransactionOutbox();
 
   await ctx.editMessageText(
     `✅ تم تأكيد تنفيذ الشحن على الموقع للطلب ${request.id}.`
@@ -778,13 +924,13 @@ bot.callbackQuery(/^dep_no:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح.");
   }
 
-  request.status = "rejected";
+  const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "rejected" });
+  if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
+  Object.assign(request, transition.request);
+  queueTransactionNotification(request.telegramId,
+    `❌ تم رفض طلب الشحن.\nرقم الطلب: ${request.id}\nيرجى التواصل مع الدعم.`);
   saveDB();
-
-  await bot.api.sendMessage(
-    Number(request.telegramId),
-    `❌ تم رفض طلب الشحن.\nرقم الطلب: ${request.id}\nيرجى التواصل مع الدعم.`
-  );
+  await flushTransactionOutbox();
 
   await ctx.editMessageText(`❌ تم رفض طلب الشحن ${request.id}`);
   await ctx.answerCallbackQuery("تم رفض الطلب.");
@@ -799,19 +945,17 @@ bot.callbackQuery(/^wd_ok:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح.");
   }
 
-  request.status = "completed";
-  request.processedAt = new Date().toISOString();
-
-  saveDB();
-
-  await bot.api.sendMessage(
-    Number(request.telegramId),
+  const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "completed" });
+  if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
+  Object.assign(request, transition.request);
+  queueTransactionNotification(request.telegramId,
     `✅ تم تحويل المبلغ بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
     `المبلغ المطلوب: ${money(request.amount, request.currency)}\n` +
     `عمولة السحب 15%: ${money(request.fee, request.currency)}\n` +
-    `المبلغ الصافي الذي أكدت الإدارة تحويله: ${money(request.net, request.currency)}`
-  );
+    `المبلغ الصافي الذي أكدت الإدارة تحويله: ${money(request.net, request.currency)}`);
+  saveDB();
+  await flushTransactionOutbox();
 
   await ctx.editMessageText(`✅ تم تأكيد تنفيذ السحب على الموقع للطلب ${request.id}.`);
   await ctx.answerCallbackQuery("تم تأكيد السحب على الموقع.");
@@ -826,15 +970,13 @@ bot.callbackQuery(/^wd_no:(.+)$/, async (ctx) => {
     return ctx.answerCallbackQuery("الطلب غير متاح.");
   }
 
-  request.status = "rejected";
-  request.processedAt = new Date().toISOString();
-
+  const transition = transactionPolicy.transitionRequest({ request, actorId: ctx.from.id, adminId: ADMIN_ID, outcome: "rejected" });
+  if (!transition.ok) return ctx.answerCallbackQuery("الطلب غير متاح أو تمت معالجته.");
+  Object.assign(request, transition.request);
+  queueTransactionNotification(request.telegramId,
+    `❌ تم رفض طلب السحب من الموقع.\nرقم الطلب: ${request.id}\nيرجى مراجعة الإدارة.`);
   saveDB();
-
-  await bot.api.sendMessage(
-    Number(request.telegramId),
-    `❌ تم رفض طلب السحب من الموقع.\nرقم الطلب: ${request.id}\nيرجى مراجعة الإدارة.`
-  );
+  await flushTransactionOutbox();
 
   await ctx.editMessageText(
     `❌ تم رفض طلب السحب ${request.id}.`
@@ -913,6 +1055,44 @@ bot.on("message:text", async (ctx, next) => {
   }
 });
 
+// Read-only inbox inspection. Incomplete updates are never replayed by this command.
+bot.command("inbox", async (ctx) => {
+  if (!isAdmin(ctx)) return;
+
+  const records = Object.values(db.inbox || {}).filter(Boolean);
+  const counts = {
+    received: records.filter(item => item.status === "received").length,
+    processing: records.filter(item => item.status === "processing").length,
+    failed: records.filter(item => item.status === "failed").length,
+    completed: records.filter(item => item.status === "completed").length
+  };
+  const parked = records
+    .filter(item => item.status === "processing" || item.status === "failed")
+    .sort((a, b) => (a.updateId || 0) - (b.updateId || 0))
+    .slice(0, 10);
+
+  const lines = [
+    "📥 INBOX STATUS",
+    "",
+    "Received: " + counts.received,
+    "Processing: " + counts.processing,
+    "Failed: " + counts.failed,
+    "Completed: " + counts.completed
+  ];
+
+  if (parked.length) {
+    lines.push("", "Updates requiring manual review (max 10):");
+    for (const item of parked) {
+      const error = item.lastError ? " — " + String(item.lastError).slice(0, 60) : "";
+      lines.push("#" + item.updateId + " [" + item.status + "]" + error);
+    }
+  } else {
+    lines.push("", "No interrupted updates are parked.");
+  }
+
+  await ctx.reply(lines.join("\n"));
+});
+
 // ================= ADMIN COMMAND =================
 
 bot.command("admin", async (ctx) => {
@@ -943,7 +1123,9 @@ bot.catch((err) => {
 // ================= START BOT =================
 
 bot.start({
-  onStart: (info) => {
+  onStart: async (info) => {
+    await recoverReceivedInboxUpdates();
+    await flushTransactionOutbox();
     console.log("================================");
     console.log("LION GAMES BOT IS RUNNING");
     console.log("Bot:", info.username);
