@@ -626,6 +626,55 @@ test("transaction committed before inbox completion is parked and never replayed
   assert.equal(afterDuplicate.inbox["71020"].status, "processing");
 });
 
+test("admin queues report pending work without exposing private fields or changing state", async () => {
+  const db = syntheticDatabase();
+  db.pendingSiteRegistrations = {
+    "REG-SYN-1": { id: "REG-SYN-1", telegramId: "1001", username: "PRIVATE-SITE-USERNAME", status: "pending", createdAt: "2026-12-12T10:00:00.000Z" }
+  };
+  db.deposits = {
+    "DEP-SYN-1": { id: "DEP-SYN-1", telegramId: "1001", amount: 2500, currency: "SYP", status: "pending", createdAt: "2026-12-13T10:00:00.000Z", proof: "PRIVATE-PAYMENT-PROOF" }
+  };
+  db.withdrawals = {
+    "WDR-SYN-1": { id: "WDR-SYN-1", telegramId: "1002", amount: 100, currency: "USD", fee: 15, net: 85, status: "pending", createdAt: "2026-12-14T10:00:00.000Z", address: "PRIVATE-WALLET-ADDRESS" }
+  };
+  const bot = bootBot(db);
+  const command = bot.commandHandlers.find(item => item.name === "queues");
+  assert.ok(command, "missing /queues command");
+  const before = JSON.stringify(savedDatabase());
+
+  const denied = context("", 1001);
+  await command.handler(denied);
+  assert.equal(denied.replies.length, 0);
+  assert.equal(JSON.stringify(savedDatabase()), before);
+
+  const admin = context("", 9001);
+  await command.handler(admin);
+  assert.equal(admin.replies.length, 1);
+  const report = admin.replies[0].message;
+  assert.match(report, /REG-SYN-1/);
+  assert.match(report, /DEP-SYN-1/);
+  assert.match(report, /WDR-SYN-1/);
+  assert.match(report, /طلبات إنشاء الحساب/);
+  assert.match(report, /2,500 ل\.س/);
+  assert.match(report, /100\.00 \$/);
+  assert.doesNotMatch(report, /PRIVATE-SITE-USERNAME|PRIVATE-PAYMENT-PROOF|PRIVATE-WALLET-ADDRESS|Telegram ID|1001|1002/);
+  assert.match(report, /للعرض فقط/);
+  assert.equal(JSON.stringify(savedDatabase()), before);
+});
+
+test("admin dashboard includes pending manual registration count", async () => {
+  const db = syntheticDatabase();
+  db.pendingSiteRegistrations = {
+    "REG-SYN-2": { id: "REG-SYN-2", telegramId: "1001", username: "HiddenName", status: "pending", createdAt: "2026-12-12T10:00:00.000Z" }
+  };
+  const bot = bootBot(db);
+  const command = bot.commandHandlers.find(item => item.name === "admin");
+  assert.ok(command);
+  const admin = context("", 9001);
+  await command.handler(admin);
+  assert.match(admin.replies[0].message, /طلبات إنشاء الحساب المعلقة: 1/);
+});
+
 test("admin inbox command reports parked updates without replaying or mutating them", async () => {
   const db = syntheticDatabase();
   db.inbox = {
