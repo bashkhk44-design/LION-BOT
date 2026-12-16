@@ -32,5 +32,6 @@ jobs:
           node --check payment-reference.js
           node --check site-account-policy.js
           node --check transaction-policy.js
+          node --check audit-log.js
       - name: Run tests
         run: npm test
