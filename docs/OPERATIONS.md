@@ -25,4 +25,5 @@
 ## Safety boundary
 
 - Tests must use synthetic player data and fake Telegram interfaces.
-- Do not start the live Telegram runtime, process real payments, change real balances, merge the draft pull request, or deploy as part of this validation stage.
+- Validation and CI must not start the live Telegram runtime, process real payments, or change real balances.
+- Deployment and any live financial operation require a separate explicit operational approval.
