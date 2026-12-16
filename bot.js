@@ -1090,7 +1090,7 @@ bot.callbackQuery(/^link_ok:(\d+)$/, async (ctx) => {
   if (alreadyLinked) return ctx.answerCallbackQuery("اسم المستخدم مربوط بحساب آخر بالفعل.");
   const result = sitePolicy.approveSiteAccount(player, ctx.from.id);
   if (!result.ok) return ctx.answerCallbackQuery("لا توجد فرصة متاحة لاعتماد حساب آخر.");
-  recordAdminDecision("site_link", "LINK-" + id, "approved", ctx.from.id, player.siteLink.reviewedAt);
+  recordAdminDecision("site_link", "LINK-" + String(db.audit.length + 1).padStart(6, "0"), "approved", ctx.from.id, player.siteLink.reviewedAt);
   saveDB();
   await bot.api.sendMessage(
     Number(id),
@@ -1109,7 +1109,7 @@ bot.callbackQuery(/^link_no:(\d+)$/, async (ctx) => {
   player.siteLink.status = "rejected";
   player.siteLink.reviewedAt = new Date().toISOString();
   player.siteLink.reviewedBy = String(ctx.from.id);
-  recordAdminDecision("site_link", "LINK-" + id, "rejected", ctx.from.id, player.siteLink.reviewedAt);
+  recordAdminDecision("site_link", "LINK-" + String(db.audit.length + 1).padStart(6, "0"), "rejected", ctx.from.id, player.siteLink.reviewedAt);
   saveDB();
   await bot.api.sendMessage(
     Number(id),
