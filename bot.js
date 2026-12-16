@@ -132,9 +132,13 @@ async function flushTransactionOutbox() {
         }
         saveDB();
       } catch (error) {
-        item.status = "pending";
-        item.lastError = String(error?.error_code || error?.name || "delivery_failed").slice(0, 80);
-        saveDB();
+        // saveDB may have rolled the in-memory object back; always re-read it.
+        const current = db.outbox?.[item.id];
+        if (current) {
+          current.status = "pending";
+          current.lastError = String(error?.error_code || error?.name || "delivery_failed").slice(0, 80);
+          saveDB();
+        }
         break;
       }
     }
