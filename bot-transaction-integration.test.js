@@ -1,0 +1,697 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+
+const originalFs = {
+  existsSync: fs.existsSync,
+  readFileSync: fs.readFileSync,
+  writeFileSync: fs.writeFileSync,
+  renameSync: fs.renameSync
+};
+const databasePath = path.join(__dirname, "lion_database.json");
+let databaseText = "";
+let temporaryDatabaseText = "";
+let failDatabaseWrite = false;
+let failDatabaseRename = false;
+let failDatabaseRenameOnCall = null;
+let failInboxCompletionWrite = false;
+let capturedInboxCompletionCrashSnapshot = null;
+let databaseRenameCalls = 0;
+let failNextTelegramSend = false;
+
+fs.existsSync = function (filePath) {
+  if (filePath === databasePath) return true;
+  return originalFs.existsSync.apply(this, arguments);
+};
+fs.readFileSync = function (filePath, ...args) {
+  if (filePath === databasePath) return databaseText;
+  return originalFs.readFileSync.call(this, filePath, ...args);
+};
+fs.writeFileSync = function (filePath, data, ...args) {
+  if (filePath === databasePath + ".tmp") {
+    if (failDatabaseWrite) throw new Error("synthetic database write failure");
+    temporaryDatabaseText = String(data);
+    return;
+  }
+  return originalFs.writeFileSync.call(this, filePath, data, ...args);
+};
+fs.renameSync = function (from, to) {
+  if (from === databasePath + ".tmp" && to === databasePath) {
+    databaseRenameCalls += 1;
+    const candidate = JSON.parse(String(temporaryDatabaseText || "{}"));
+    const targetInboxCompletion = failInboxCompletionWrite &&
+      candidate.inbox?.["71020"]?.status === "completed" &&
+      candidate.deposits?.["DEP-1001"]?.status === "completed";
+    if (targetInboxCompletion) {
+      capturedInboxCompletionCrashSnapshot = databaseText;
+    }
+    if (failDatabaseRename || databaseRenameCalls === failDatabaseRenameOnCall || targetInboxCompletion) {
+      throw new Error("synthetic database rename failure");
+    }
+    databaseText = temporaryDatabaseText;
+    temporaryDatabaseText = "";
+    return;
+  }
+  return originalFs.renameSync.call(this, from, to);
+};
+
+class FakeKeyboard {
+  text() { return this; }
+  row() { return this; }
+  resized() { return this; }
+  url() { return this; }
+}
+
+class FakeBot {
+  constructor() {
+    this.hearsHandlers = [];
+    this.eventHandlers = [];
+    this.callbackHandlers = [];
+    this.commandHandlers = [];
+    this.middlewareHandlers = [];
+    this.recoveredUpdates = [];
+    this.sentMessages = [];
+    this.nextMessageId = 500;
+    this.api = {
+      sendMessage: async (chatId, text, options) => {
+        if (failNextTelegramSend) {
+          failNextTelegramSend = false;
+          throw new Error("synthetic Telegram delivery failure");
+        }
+        this.sentMessages.push({ chatId, text, options });
+        return { message_id: this.nextMessageId++ };
+      }
+    };
+    FakeBot.last = this;
+  }
+  hears(trigger, handler) { this.hearsHandlers.push({ trigger, handler }); }
+  on(event, handler) { this.eventHandlers.push({ event, handler }); }
+  callbackQuery(trigger, handler) { this.callbackHandlers.push({ trigger, handler }); }
+  command(name, handler) { this.commandHandlers.push({ name, handler }); }
+  use(handler) { this.middlewareHandlers.push(handler); }
+  async handleUpdate(update) {
+    this.recoveredUpdates.push(update);
+    const callbackData = update.callback_query?.data;
+    const callbackEntry = callbackData == null ? null : this.callbackHandlers.find(({ trigger }) => {
+      if (trigger instanceof RegExp) {
+        trigger.lastIndex = 0;
+        return trigger.test(callbackData);
+      }
+      return trigger === callbackData;
+    });
+    const ctx = context("", update.callback_query?.from?.id || update.message?.from?.id || 0);
+    ctx.update = update;
+    ctx.state = {};
+    if (callbackEntry) ctx.match = callbackEntry.trigger.exec(callbackData);
+    let index = -1;
+    const run = async () => {
+      index += 1;
+      if (index < this.middlewareHandlers.length) {
+        await this.middlewareHandlers[index](ctx, run);
+      } else if (callbackEntry) {
+        await callbackEntry.handler(ctx);
+      }
+    };
+    await run();
+  }
+  catch() {}
+  start(options) { this.startOptions = options; }
+}
+FakeBot.last = null;
+
+function syntheticDatabase() {
+  return {
+    players: {
+      "1001": {
+        telegramId: "1001",
+        accountId: "LION-123456",
+        username: "SyntheticPlayer",
+        siteLink: { username: "SyntheticSite", status: "approved" }
+      },
+      "1002": {
+        telegramId: "1002",
+        accountId: "LION-123457",
+        username: "SecondSyntheticPlayer",
+        siteLink: { username: "SecondSyntheticSite", status: "approved" }
+      }
+    },
+    deposits: {},
+    withdrawals: {},
+    counters: { deposit: 1000, withdrawal: 2000 },
+    support: {},
+    acceptedTerms: {},
+    pendingInvites: {}
+  };
+}
+
+function bootBot(initialDatabase = syntheticDatabase()) {
+  databaseText = JSON.stringify(initialDatabase);
+  temporaryDatabaseText = "";
+  databaseRenameCalls = 0;
+  failDatabaseRenameOnCall = null;
+  failInboxCompletionWrite = false;
+  capturedInboxCompletionCrashSnapshot = null;
+  process.env.TELEGRAM_BOT_TOKEN = "synthetic-test-token";
+  process.env.ADMIN_ID = "9001";
+
+  const botPath = path.join(__dirname, "bot.js");
+  delete require.cache[botPath];
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "grammy") {
+      return { Bot: FakeBot, Keyboard: FakeKeyboard, InlineKeyboard: FakeKeyboard };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  try {
+    require(botPath);
+  } finally {
+    Module._load = originalLoad;
+  }
+  return FakeBot.last;
+}
+
+function context(text, userId) {
+  const replies = [];
+  const answers = [];
+  const edits = [];
+  return {
+    from: { id: userId },
+    message: { text },
+    replies,
+    answers,
+    edits,
+    reply: async (message, options) => { replies.push({ message, options }); },
+    answerCallbackQuery: async value => { answers.push(value); },
+    editMessageText: async value => { edits.push(value); }
+  };
+}
+
+async function hear(bot, text, userId = 1001) {
+  const entry = bot.hearsHandlers.find(({ trigger }) =>
+    trigger === text || (Array.isArray(trigger) && trigger.includes(text))
+  );
+  assert.ok(entry, "missing hears handler for " + text);
+  const ctx = context(text, userId);
+  await entry.handler(ctx);
+  return ctx;
+}
+
+async function message(bot, text, userId = 1001) {
+  const entry = bot.eventHandlers.find(({ event }) => event === "message:text");
+  assert.ok(entry, "missing message:text handler");
+  const ctx = context(text, userId);
+  await entry.handler(ctx, async () => {});
+  return ctx;
+}
+
+async function callback(bot, data, userId) {
+  const entry = bot.callbackHandlers.find(({ trigger }) => {
+    if (trigger instanceof RegExp) {
+      trigger.lastIndex = 0;
+      return trigger.test(data);
+    }
+    return trigger === data;
+  });
+  assert.ok(entry, "missing callback handler for " + data);
+  const ctx = context("", userId);
+  ctx.match = entry.trigger.exec(data);
+  await entry.handler(ctx);
+  return ctx;
+}
+
+function savedDatabase() {
+  return JSON.parse(databaseText);
+}
+
+test("bot withdrawal conversation creates a 15% request and only admin can complete it once", async () => {
+  const bot = bootBot();
+
+  await hear(bot, "💸 طلب سحب من الموقع");
+  await hear(bot, "الدولار");
+  await message(bot, "200");
+  await message(bot, "synthetic-wallet-address");
+
+  let db = savedDatabase();
+  const request = db.withdrawals["WDR-2001"];
+  assert.ok(request);
+  assert.equal(request.status, "pending");
+  assert.equal(request.amount, 200);
+  assert.equal(request.fee, 30);
+  assert.equal(request.net, 170);
+  assert.equal(request.address, "synthetic-wallet-address");
+
+  const denied = await callback(bot, "wd_ok:WDR-2001", 1001);
+  assert.ok(denied.answers.includes("غير مصرح."));
+  assert.equal(savedDatabase().withdrawals["WDR-2001"].status, "pending");
+
+  await callback(bot, "wd_ok:WDR-2001", 9001);
+  db = savedDatabase();
+  assert.equal(db.withdrawals["WDR-2001"].status, "completed");
+  assert.ok(db.withdrawals["WDR-2001"].processedAt);
+
+  const repeated = await callback(bot, "wd_ok:WDR-2001", 9001);
+  assert.ok(repeated.answers.some(value => String(value).includes("غير متاح")));
+  assert.equal(savedDatabase().withdrawals["WDR-2001"].status, "completed");
+});
+
+test("bot deposit conversation rejects duplicate references and admin rejection is terminal", async () => {
+  const bot = bootBot();
+
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "2500");
+  await message(bot, "123456789");
+
+  let db = savedDatabase();
+  assert.equal(db.deposits["DEP-1001"].status, "pending");
+  assert.equal(db.deposits["DEP-1001"].proof, "123456789");
+
+  const notificationsBeforeRedelivery = bot.sentMessages.length;
+  await message(bot, "123456789");
+  db = savedDatabase();
+  assert.equal(Object.keys(db.deposits).length, 1);
+  assert.equal(db.counters.deposit, 1001);
+  assert.equal(bot.sentMessages.length, notificationsBeforeRedelivery);
+
+  await hear(bot, "💳 طلب شحن الموقع", 1002);
+  await hear(bot, "شام كاش - ليرة", 1002);
+  await message(bot, "1500", 1002);
+  await message(bot, "123456789", 1002);
+
+  db = savedDatabase();
+  assert.equal(Object.keys(db.deposits).length, 1);
+  assert.equal(db.counters.deposit, 1001);
+
+  await callback(bot, "dep_no:DEP-1001", 9001);
+  db = savedDatabase();
+  assert.equal(db.deposits["DEP-1001"].status, "rejected");
+  assert.ok(db.deposits["DEP-1001"].processedAt);
+
+  const repeated = await callback(bot, "dep_ok:DEP-1001", 9001);
+  assert.ok(repeated.answers.some(value => String(value).includes("غير متاح")));
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "rejected");
+});
+
+test("pending and terminal transaction states survive a simulated bot restart", async () => {
+  let bot = bootBot();
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "1800");
+  await message(bot, "112233445");
+
+  let persisted = savedDatabase();
+  assert.equal(persisted.deposits["DEP-1001"].status, "pending");
+
+  bot = bootBot(persisted);
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "pending");
+  await callback(bot, "dep_ok:DEP-1001", 9001);
+
+  persisted = savedDatabase();
+  assert.equal(persisted.deposits["DEP-1001"].status, "completed");
+
+  bot = bootBot(persisted);
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "completed");
+  assert.equal(savedDatabase().counters.deposit, 1001);
+  const notificationsBeforeRepeat = bot.sentMessages.length;
+  const repeated = await callback(bot, "dep_ok:DEP-1001", 9001);
+  assert.ok(repeated.answers.some(value => String(value).includes("غير متاح")));
+  assert.equal(bot.sentMessages.length, notificationsBeforeRepeat);
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "completed");
+});
+
+test("failed deposit persistence rolls back memory and counters without success notifications", async () => {
+  const bot = bootBot();
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "2500");
+
+  const before = savedDatabase();
+  failDatabaseRename = true;
+  await assert.rejects(
+    message(bot, "987654321"),
+    /synthetic database rename failure/
+  );
+
+  assert.deepEqual(savedDatabase(), before);
+  assert.equal(bot.sentMessages.length, 0);
+  assert.equal(bot.sentMessages.some(item => item.text.includes("طلب شحن جديد")), false);
+
+  failDatabaseRename = false;
+  await message(bot, "987654321");
+  const afterRetry = savedDatabase();
+  assert.deepEqual(Object.keys(afterRetry.deposits), ["DEP-1001"]);
+  assert.equal(afterRetry.counters.deposit, 1001);
+  assert.equal(afterRetry.deposits["DEP-1001"].status, "pending");
+});
+
+test("failed temporary-file write preserves the last persisted database", async () => {
+  const bot = bootBot();
+  await hear(bot, "💸 طلب سحب من الموقع");
+  await hear(bot, "الدولار");
+  await message(bot, "200");
+
+  const before = savedDatabase();
+  failDatabaseWrite = true;
+  await assert.rejects(
+    message(bot, "synthetic-wallet-address"),
+    /synthetic database write failure/
+  );
+  failDatabaseWrite = false;
+
+  assert.deepEqual(savedDatabase(), before);
+  assert.equal(bot.sentMessages.length, 0);
+  await message(bot, "synthetic-wallet-address");
+  const afterRetry = savedDatabase();
+  assert.deepEqual(Object.keys(afterRetry.withdrawals), ["WDR-2001"]);
+  assert.equal(afterRetry.counters.withdrawal, 2001);
+});
+
+test("bot blocks withdrawal entry for a player without approved site account", async () => {
+  const db = syntheticDatabase();
+  db.players["1001"].siteLink.status = "pending";
+  const bot = bootBot(db);
+
+  const result = await hear(bot, "الدولار");
+  assert.ok(result.replies.some(reply => reply.message.includes("انتظر موافقة الإدارة")));
+  assert.equal(savedDatabase().withdrawals && Object.keys(savedDatabase().withdrawals).length, 0);
+});
+
+
+test("transaction notification is committed with its request and retried after restart", async () => {
+  let bot = bootBot();
+  failNextTelegramSend = true;
+
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "2200");
+  await message(bot, "123456789");
+
+  let db = savedDatabase();
+  assert.equal(db.deposits["DEP-1001"].status, "pending");
+  assert.equal(db.counters.deposit, 1001);
+  assert.equal(Object.keys(db.outbox).length, 1);
+  const queued = db.outbox["OUT-1"];
+  assert.equal(queued.status, "pending");
+  assert.equal(queued.attempts, 1);
+  assert.equal(queued.chatId, "9001");
+  assert.equal(bot.sentMessages.length, 0);
+
+  bot = bootBot(db);
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+
+  db = savedDatabase();
+  assert.equal(db.outbox["OUT-1"].status, "sent");
+  assert.equal(db.outbox["OUT-1"].attempts, 2);
+  assert.equal(db.support["500"], "1001");
+  assert.equal(bot.sentMessages.length, 1);
+  assert.match(bot.sentMessages[0].text, /طلب شحن جديد/);
+});
+
+test("interrupted sending outbox entries recover on startup", async () => {
+  const db = syntheticDatabase();
+  db.outbox = {
+    "OUT-9": {
+      id: "OUT-9",
+      chatId: "9001",
+      text: "Synthetic pending transaction notice",
+      options: {},
+      supportPlayerId: "1001",
+      status: "sending",
+      attempts: 1,
+      createdAt: "2026-12-16T00:00:00.000Z"
+    }
+  };
+  db.counters.outbox = 9;
+
+  const bot = bootBot(db);
+  assert.equal(savedDatabase().outbox["OUT-9"].status, "pending");
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+
+  const persisted = savedDatabase();
+  assert.equal(persisted.outbox["OUT-9"].status, "sent");
+  assert.equal(persisted.outbox["OUT-9"].attempts, 2);
+  assert.equal(persisted.support["500"], "1001");
+  assert.equal(bot.sentMessages.length, 1);
+});
+
+test("admin decision and player notification outbox entry roll back together on persistence failure", async () => {
+  const bot = bootBot();
+  await hear(bot, "💸 طلب سحب من الموقع");
+  await hear(bot, "الدولار");
+  await message(bot, "200");
+  await message(bot, "synthetic-wallet-address");
+
+  const before = savedDatabase();
+  const sendsBefore = bot.sentMessages.length;
+  failDatabaseRename = true;
+  await assert.rejects(
+    callback(bot, "wd_ok:WDR-2001", 9001),
+    /synthetic database rename failure/
+  );
+  failDatabaseRename = false;
+
+  const afterFailure = savedDatabase();
+  assert.equal(afterFailure.withdrawals["WDR-2001"].status, "pending");
+  assert.deepEqual(afterFailure.outbox, before.outbox);
+  assert.equal(bot.sentMessages.length, sendsBefore);
+
+  await callback(bot, "wd_ok:WDR-2001", 9001);
+  const afterRetry = savedDatabase();
+  assert.equal(afterRetry.withdrawals["WDR-2001"].status, "completed");
+  assert.equal(Object.keys(afterRetry.outbox).length, 2);
+  assert.equal(afterRetry.outbox["OUT-2"].status, "sent");
+  assert.equal(bot.sentMessages.length, sendsBefore + 1);
+});
+
+
+test("durable inbox marks successful updates completed and suppresses duplicate update ids", async () => {
+  const bot = bootBot();
+  const middleware = bot.middlewareHandlers[0];
+  assert.equal(typeof middleware, "function");
+  let executions = 0;
+  const ctx = {
+    update: {
+      update_id: 71001,
+      message: {
+        message_id: 1,
+        date: 1797465600,
+        text: "synthetic inbox test",
+        chat: { id: 1001, type: "private" },
+        from: { id: 1001, is_bot: false, first_name: "Synthetic" }
+      }
+    },
+    state: {}
+  };
+
+  await middleware(ctx, async () => { executions += 1; });
+  let record = savedDatabase().inbox["71001"];
+  assert.equal(record.status, "completed");
+  assert.equal(Object.hasOwn(record, "update"), false);
+  assert.equal(executions, 1);
+
+  await middleware(ctx, async () => { executions += 1; });
+  assert.equal(executions, 1);
+  assert.equal(savedDatabase().inbox["71001"].status, "completed");
+});
+
+test("failed inbox updates retain their payload and are not blindly replayed after restart", async () => {
+  let bot = bootBot();
+  const middleware = bot.middlewareHandlers[0];
+  const ctx = {
+    update: {
+      update_id: 71002,
+      message: {
+        message_id: 2,
+        date: 1797465600,
+        text: "synthetic interrupted update",
+        chat: { id: 1001, type: "private" },
+        from: { id: 1001, is_bot: false, first_name: "Synthetic" }
+      }
+    },
+    state: {}
+  };
+
+  await assert.rejects(
+    middleware(ctx, async () => { throw new Error("synthetic handler interruption"); }),
+    /synthetic handler interruption/
+  );
+  let record = savedDatabase().inbox["71002"];
+  assert.equal(record.status, "failed");
+  assert.equal(record.update.update_id, 71002);
+
+  bot = bootBot(savedDatabase());
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+  assert.equal(bot.recoveredUpdates.length, 0);
+  record = savedDatabase().inbox["71002"];
+  assert.equal(record.status, "failed");
+  assert.equal(record.update.update_id, 71002);
+});
+
+test("inbox recovers an update that was durably received but not yet started", async () => {
+  const db = syntheticDatabase();
+  db.inbox = {
+    "71003": {
+      updateId: 71003,
+      status: "received",
+      receivedAt: "2026-12-16T00:00:00.000Z",
+      update: {
+        update_id: 71003,
+        message: {
+          message_id: 3,
+          date: 1797465600,
+          text: "synthetic pre-processing update",
+          chat: { id: 1001, type: "private" },
+          from: { id: 1001, is_bot: false, first_name: "Synthetic" }
+        }
+      }
+    }
+  };
+
+  const bot = bootBot(db);
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+
+  assert.equal(bot.recoveredUpdates.length, 1);
+  assert.equal(bot.recoveredUpdates[0].update_id, 71003);
+  const record = savedDatabase().inbox["71003"];
+  assert.equal(record.status, "completed");
+  assert.equal(Object.hasOwn(record, "update"), false);
+});
+
+test("transaction committed before inbox completion is parked and never replayed after restart", async () => {
+  let bot = bootBot();
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "1900");
+  await message(bot, "998877665");
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "pending");
+
+  const update = {
+    update_id: 71020,
+    callback_query: {
+      id: "synthetic-callback-71020",
+      from: { id: 9001, is_bot: false, first_name: "SyntheticAdmin" },
+      chat_instance: "synthetic-chat",
+      data: "dep_ok:DEP-1001",
+      message: {
+        message_id: 42,
+        date: 1797465600,
+        chat: { id: 9001, type: "private" },
+        text: "Synthetic deposit review"
+      }
+    }
+  };
+
+  // Fail only when the durable candidate contains both the committed
+  // business decision and the Inbox completed marker.
+  const messagesBeforeDecision = bot.sentMessages.length;
+  capturedInboxCompletionCrashSnapshot = null;
+  failInboxCompletionWrite = true;
+  await assert.rejects(bot.handleUpdate(update), /synthetic database rename failure/);
+  let persisted = savedDatabase();
+  assert.equal(persisted.deposits["DEP-1001"].status, "completed");
+  assert.equal(persisted.inbox["71020"].status, "failed");
+  const playerNotice = Object.values(persisted.outbox).find(item =>
+    item.text.includes("تم تأكيد الشحن بنجاح")
+  );
+  assert.ok(playerNotice);
+  assert.equal(playerNotice.status, "sent");
+  assert.equal(playerNotice.attempts, 1);
+  assert.equal(bot.sentMessages.length, messagesBeforeDecision + 1);
+
+  // The last durable snapshot captured before the failed completion write
+  // is exactly the state a hard process stop would leave on disk.
+  assert.ok(capturedInboxCompletionCrashSnapshot);
+  const crashSnapshot = JSON.parse(capturedInboxCompletionCrashSnapshot);
+  assert.equal(crashSnapshot.deposits["DEP-1001"].status, "completed");
+  assert.equal(crashSnapshot.inbox["71020"].status, "processing");
+  databaseText = capturedInboxCompletionCrashSnapshot;
+
+  bot = bootBot(crashSnapshot);
+  await bot.startOptions.onStart({ username: "synthetic-bot" });
+  assert.equal(bot.recoveredUpdates.length, 0);
+  assert.equal(savedDatabase().inbox["71020"].status, "processing");
+
+  await bot.handleUpdate(update);
+  const afterDuplicate = savedDatabase();
+  assert.equal(afterDuplicate.deposits["DEP-1001"].status, "completed");
+  const persistedPlayerNotice = afterDuplicate.outbox[playerNotice.id];
+  assert.equal(persistedPlayerNotice.status, "sent");
+  assert.equal(persistedPlayerNotice.attempts, 1);
+  assert.equal(bot.sentMessages.length, 0);
+  assert.equal(afterDuplicate.inbox["71020"].status, "processing");
+});
+
+test("admin inbox command reports parked updates without replaying or mutating them", async () => {
+  const db = syntheticDatabase();
+  db.inbox = {
+    "71010": {
+      updateId: 71010,
+      status: "failed",
+      receivedAt: "2026-12-16T00:00:00.000Z",
+      lastError: "SyntheticFailure",
+      update: { update_id: 71010, message: { text: "secret update body" } }
+    },
+    "71011": {
+      updateId: 71011,
+      status: "processing",
+      receivedAt: "2026-12-16T00:01:00.000Z",
+      update: { update_id: 71011, message: { text: "another private body" } }
+    },
+    "71012": {
+      updateId: 71012,
+      status: "received",
+      receivedAt: "2026-12-16T00:02:00.000Z",
+      update: { update_id: 71012, message: { text: "pending recovery body" } }
+    },
+    "71013": {
+      updateId: 71013,
+      status: "completed",
+      receivedAt: "2026-12-16T00:03:00.000Z",
+      completedAt: "2026-12-16T00:04:00.000Z"
+    }
+  };
+  const bot = bootBot(db);
+  const command = bot.commandHandlers.find(item => item.name === "inbox");
+  assert.ok(command, "missing /inbox command");
+  const before = JSON.stringify(savedDatabase());
+
+  const denied = context("", 1001);
+  await command.handler(denied);
+  assert.equal(denied.replies.length, 0);
+  assert.equal(JSON.stringify(savedDatabase()), before);
+
+  const admin = context("", 9001);
+  await command.handler(admin);
+  assert.equal(admin.replies.length, 1);
+  const report = admin.replies[0].message;
+  assert.match(report, /Received: 1/);
+  assert.match(report, /Processing: 1/);
+  assert.match(report, /Failed: 1/);
+  assert.match(report, /Completed: 1/);
+  assert.match(report, /#71010 \[failed\]/);
+  assert.match(report, /#71011 \[processing\]/);
+  assert.doesNotMatch(report, /secret update body|another private body/);
+  assert.equal(JSON.stringify(savedDatabase()), before);
+  assert.equal(bot.recoveredUpdates.length, 0);
+});
+
+test.after(() => {
+  fs.existsSync = originalFs.existsSync;
+  fs.readFileSync = originalFs.readFileSync;
+  fs.writeFileSync = originalFs.writeFileSync;
+  fs.renameSync = originalFs.renameSync;
+  failDatabaseWrite = false;
+  failDatabaseRename = false;
+  failDatabaseRenameOnCall = null;
+  failInboxCompletionWrite = false;
+  capturedInboxCompletionCrashSnapshot = null;
+  databaseRenameCalls = 0;
+  failNextTelegramSend = false;
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  delete process.env.ADMIN_ID;
+});
