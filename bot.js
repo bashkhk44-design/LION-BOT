@@ -6,6 +6,7 @@ const { validatePaymentReference } = require("./payment-reference");
 const sitePolicy = require("./site-account-policy");
 const transactionPolicy = require("./transaction-policy");
 const { appendAuditEvent } = require("./audit-log");
+const { summarizeInboxRecord } = require("./inbox-diagnostics");
 
 // ================= CONFIG =================
 
@@ -1175,8 +1176,15 @@ bot.command("inbox", async (ctx) => {
   if (parked.length) {
     lines.push("", "Updates requiring manual review (max 10):");
     for (const item of parked) {
-      const error = item.lastError ? " — " + String(item.lastError).slice(0, 60) : "";
-      lines.push("#" + item.updateId + " [" + item.status + "]" + error);
+      const detail = summarizeInboxRecord(item);
+      lines.push(
+        "#" + (detail.updateId ?? "unknown") + " [" + detail.status + "]",
+        "  Received: " + (detail.receivedAt || "unknown"),
+        "  Started: " + (detail.startedAt || "unknown"),
+        "  Payload retained: " + (detail.hasPayload ? "yes" : "no"),
+        "  Update types: " + (detail.updateTypes.length ? detail.updateTypes.join(", ") : "unknown"),
+        "  Last error: " + (detail.lastError || "none")
+      );
     }
   } else {
     lines.push("", "No interrupted updates are parked.");
