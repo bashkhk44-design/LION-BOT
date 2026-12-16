@@ -412,14 +412,14 @@ bot.command("account", async (ctx) => {
 });
 
 bot.command("deposit", async (ctx) => {
-  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
-  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
+  if (!getPlayer(ctx.from.id)) return ctx.reply("ابدأ بإنشاء حساب الموقع من القائمة أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("أنشئ حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
   await ctx.reply("💳 اختر طريقة شحن حساب الموقع:", { reply_markup: paymentKeyboard() });
 });
 
 bot.command("withdraw", async (ctx) => {
-  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
-  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
+  if (!getPlayer(ctx.from.id)) return ctx.reply("ابدأ بإنشاء حساب الموقع من القائمة أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("أنشئ حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
   await ctx.reply("💸 اختر عملة طلب السحب من حساب الموقع:", { reply_markup: currencyKeyboard() });
 });
 
@@ -433,11 +433,8 @@ bot.command("support", async (ctx) => {
 bot.hears("👤 إنشاء حساب", async (ctx) => {
   const id = String(ctx.from.id);
 
-  if (db.players[id]) {
-    return ctx.reply(
-      `لديك حساب مسجل مسبقاً.\nرقم حسابك: ${db.players[id].accountId}`,
-      { reply_markup: mainKeyboard(ctx.from.id) }
-    );
+  if (db.players[id]?.siteLink?.status === "approved") {
+    return ctx.reply(`لديك حساب موقع معتمد مسبقاً: ${db.players[id].siteLink.username}`, { reply_markup: mainKeyboard() });
   }
 
   if (Object.values(db.pendingSiteRegistrations || {}).some(r => String(r.telegramId) === id && r.status === "pending")) {
@@ -493,8 +490,8 @@ bot.hears("❌ إلغاء الحذف", async ctx => {
 // ================= DEPOSIT =================
 
 bot.hears(["💳 طلب شحن الموقع", "💳 شحن الحساب"], async (ctx) => {
-  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
-  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
+  if (!getPlayer(ctx.from.id)) return ctx.reply("ابدأ بإنشاء حساب الموقع من القائمة أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("أنشئ حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
   await ctx.reply("💳 اختر طريقة شحن حساب الموقع:", { reply_markup: paymentKeyboard() });
 });
 
@@ -509,8 +506,8 @@ bot.hears(
 
     const method = METHODS[choices[ctx.message.text]];
 
-    if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
-    if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
+    if (!getPlayer(ctx.from.id)) return ctx.reply("ابدأ بإنشاء حساب الموقع من القائمة أولاً.");
+    if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("أنشئ حساب الموقع وانتظر موافقة الإدارة قبل طلب الشحن.");
 
     if (!method.address) {
       return ctx.reply(
@@ -537,14 +534,14 @@ bot.hears(
 // ================= WITHDRAW =================
 
 bot.hears(["💸 طلب سحب من الموقع", "💸 سحب من الحساب"], async (ctx) => {
-  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
-  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
+  if (!getPlayer(ctx.from.id)) return ctx.reply("ابدأ بإنشاء حساب الموقع من القائمة أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("أنشئ حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
   await ctx.reply("💸 اختر عملة طلب السحب من حساب الموقع:", { reply_markup: currencyKeyboard() });
 });
 
 bot.hears(["الليرة السورية", "الدولار"], async (ctx) => {
-  if (!getPlayer(ctx.from.id)) return ctx.reply("أنشئ حساب البوت أولاً.");
-  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("اربط حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
+  if (!getPlayer(ctx.from.id)) return ctx.reply("ابدأ بإنشاء حساب الموقع من القائمة أولاً.");
+  if (!hasApprovedSiteAccount(ctx.from.id)) return ctx.reply("أنشئ حساب الموقع وانتظر موافقة الإدارة قبل طلب السحب.");
   const currency = ctx.message.text === "الليرة السورية"
     ? "SYP"
     : "USD";
@@ -619,7 +616,7 @@ bot.on("message:text", async (ctx, next) => {
 
   // Website account linking: username only, pending manual ownership verification.
   if (session.step === "site_link_username") {
-    if (!player) { sessions.delete(ctx.from.id); return ctx.reply("أنشئ حساب البوت أولاً."); }
+    if (!player) { sessions.delete(ctx.from.id); return ctx.reply("ابدأ بإنشاء حساب الموقع من القائمة أولاً."); }
     if (!sitePolicy.canRequestSiteAccount(player)) {
       sessions.delete(ctx.from.id);
       return ctx.reply("لا توجد فرصة متاحة لطلب ربط حساب موقع آخر.", { reply_markup: mainKeyboard(ctx.from.id) });
@@ -786,7 +783,7 @@ async function createDeposit(ctx, session, proof) {
 
   if (!player || !hasApprovedSiteAccount(id)) {
     sessions.delete(ctx.from.id);
-    await ctx.reply("يجب ربط حساب الموقع والحصول على موافقة الإدارة أولاً.");
+    await ctx.reply("يجب إنشاء حساب الموقع والحصول على موافقة الإدارة أولاً.");
     return null;
   }
   if (!method) {
@@ -1004,13 +1001,21 @@ bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
   const requestId = ctx.match[1];
   const request = db.pendingSiteRegistrations?.[requestId];
   if (!request || request.status !== "pending") return ctx.answerCallbackQuery("طلب التسجيل غير متاح أو تمت معالجته.");
-  if (db.players[String(request.telegramId)]) return ctx.answerCallbackQuery("يوجد حساب مسجل لهذا اللاعب بالفعل.");
+  const existingPlayer = db.players[String(request.telegramId)] || null;
+  if (existingPlayer?.siteLink?.status === "approved") return ctx.answerCallbackQuery("يوجد حساب موقع معتمد لهذا اللاعب بالفعل.");
   const duplicate = Object.entries(db.players).some(([otherId, p]) => otherId !== String(request.telegramId) && p?.siteLink?.status === "approved" && String(p.siteLink.username || "").toLowerCase() === request.username.toLowerCase());
   if (duplicate) return ctx.answerCallbackQuery("اسم المستخدم معتمد لحساب آخر.");
-  let accountId;
-  do { accountId = "LION-" + Math.floor(100000 + Math.random() * 900000); }
-  while (Object.values(db.players).some(p => p?.accountId === accountId));
-  db.players[String(request.telegramId)] = { telegramId: String(request.telegramId), accountId, username: request.username, ownerId: (db.pendingInvites && db.pendingInvites[String(request.telegramId)]) || null, createdAt: new Date().toISOString(), siteAccountCreations: 1, siteAccountReplacementUsed: false, siteLink: { username: request.username, status: "approved", requestedAt: request.createdAt, reviewedAt: new Date().toISOString(), reviewedBy: String(ctx.from.id) } };
+  let player = existingPlayer;
+  if (!player) {
+    let accountId;
+    do { accountId = "LION-" + Math.floor(100000 + Math.random() * 900000); }
+    while (Object.values(db.players).some(p => p?.accountId === accountId));
+    player = { telegramId: String(request.telegramId), accountId, username: request.username, ownerId: (db.pendingInvites && db.pendingInvites[String(request.telegramId)]) || null, createdAt: new Date().toISOString() };
+    db.players[String(request.telegramId)] = player;
+  }
+  player.siteAccountCreations = Math.max(1, Number(player.siteAccountCreations) || 0);
+  player.siteAccountReplacementUsed = player.siteAccountReplacementUsed === true;
+  player.siteLink = { username: request.username, status: "approved", requestedAt: request.createdAt, reviewedAt: new Date().toISOString(), reviewedBy: String(ctx.from.id) };
   delete db.pendingInvites[String(request.telegramId)];
   request.status = "approved"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
   saveDB();
