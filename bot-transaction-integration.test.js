@@ -681,6 +681,38 @@ test("admin inbox command reports parked updates without replaying or mutating t
 });
 
 
+test("player history shows only that player's latest deposits and withdrawals without private payment details", async () => {
+  const db = syntheticDatabase();
+  db.deposits = {
+    "DEP-1001": { id: "DEP-1001", telegramId: "1001", amount: 2500, currency: "SYP", status: "completed", createdAt: "2026-12-10T10:00:00.000Z", proof: "SYNTHETIC-PRIVATE-PROOF" },
+    "DEP-1002": { id: "DEP-1002", telegramId: "2002", amount: 9999, currency: "SYP", status: "pending", createdAt: "2026-12-11T10:00:00.000Z", proof: "OTHER-PLAYER-PROOF" }
+  };
+  db.withdrawals = {
+    "WDR-2001": { id: "WDR-2001", telegramId: "1001", amount: 100, fee: 15, net: 85, currency: "USD", status: "pending", createdAt: "2026-12-12T10:00:00.000Z", address: "SYNTHETIC-PRIVATE-ADDRESS" }
+  };
+  const bot = bootBot(db);
+  const command = bot.commandHandlers.find(item => item.name === "history");
+  assert.ok(command, "missing /history command");
+  const player = context("", 1001);
+  await command.handler(player);
+  assert.equal(player.replies.length, 1);
+  const report = player.replies[0].message;
+  assert.match(report, /DEP-1001/);
+  assert.match(report, /WDR-2001/);
+  assert.match(report, /قيد المراجعة/);
+  assert.match(report, /العمولة: 15\.00 \$/);
+  assert.doesNotMatch(report, /DEP-1002|OTHER-PLAYER-PROOF|SYNTHETIC-PRIVATE-PROOF|SYNTHETIC-PRIVATE-ADDRESS|Telegram ID/);
+});
+
+test("player history gives a clear empty state when no transactions exist", async () => {
+  const bot = bootBot();
+  const command = bot.commandHandlers.find(item => item.name === "history");
+  assert.ok(command, "missing /history command");
+  const player = context("", 1001);
+  await command.handler(player);
+  assert.match(player.replies[0].message, /لا توجد لديك طلبات/);
+});
+
 test("manual cashier registration collects an English username and password without persisting the password", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3001);
