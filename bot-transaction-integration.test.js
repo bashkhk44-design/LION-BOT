@@ -769,6 +769,36 @@ test("password-entry Telegram updates bypass durable inbox persistence", async (
   assert.doesNotMatch(JSON.stringify(savedDatabase()), new RegExp(secret));
 });
 
+
+test("existing bot members can request their first site account without replacing their player record", async () => {
+  const db = syntheticDatabase();
+  const originalAccountId = db.players["1001"].accountId;
+  db.players["1001"].siteLink = null;
+  db.players["1001"].siteAccountCreations = 0;
+  db.players["1001"].siteAccountReplacementUsed = false;
+  const bot = bootBot(db);
+  await hear(bot, "👤 إنشاء حساب", 1001);
+  await message(bot, "ExistingSiteUser", 1001);
+  await message(bot, "SyntheticExisting!123", 1001);
+  const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
+  await callback(bot, "reg_ok:" + request.id, 9001);
+  const player = savedDatabase().players["1001"];
+  assert.equal(player.accountId, originalAccountId);
+  assert.equal(player.siteLink.username, "ExistingSiteUser");
+  assert.equal(player.siteLink.status, "approved");
+});
+
+test("cashier registration cannot bypass the two-account lifetime limit", async () => {
+  const db = syntheticDatabase();
+  db.players["1001"].siteLink = null;
+  db.players["1001"].siteAccountCreations = 2;
+  db.players["1001"].siteAccountReplacementUsed = true;
+  const bot = bootBot(db);
+  const result = await hear(bot, "👤 إنشاء حساب", 1001);
+  assert.ok(result.replies.some(reply => reply.message.includes("لا توجد فرصة متاحة")));
+  assert.equal(savedDatabase().pendingSiteRegistrations, undefined);
+});
+
 test.after(() => {
   fs.existsSync = originalFs.existsSync;
   fs.readFileSync = originalFs.readFileSync;
