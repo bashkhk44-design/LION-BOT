@@ -577,6 +577,7 @@ test("transaction committed before inbox completion is parked and never replayed
 
   // Five writes cover Inbox receipt/processing, the business decision,
   // and the Outbox sending/sent transitions. Fail the sixth (Inbox completion).
+  databaseRenameCalls = 0;
   failDatabaseRenameOnCall = 6;
   await assert.rejects(bot.handleUpdate(update), /synthetic database rename failure/);
   let persisted = savedDatabase();
