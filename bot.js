@@ -58,6 +58,7 @@ if (!db.players || typeof db.players !== "object" || Array.isArray(db.players)) 
 }
 
 db.pendingInvites = db.pendingInvites || {};
+db.support = db.support || {};
 
 function saveDB() {
   const temp = DB_FILE + ".tmp";
@@ -160,12 +161,19 @@ function isAdmin(ctx) {
   return String(ctx.from?.id) === ADMIN_ID;
 }
 
-async function notifyAdmin(text, keyboard) {
-  return bot.api.sendMessage(
+async function notifyAdmin(text, keyboard, playerTelegramId) {
+  const sent = await bot.api.sendMessage(
     Number(ADMIN_ID),
     text,
     { reply_markup: keyboard }
   );
+
+  if (playerTelegramId) {
+    db.support[String(sent.message_id)] = String(playerTelegramId);
+    saveDB();
+  }
+
+  return sent;
 }
 
 // ================= START & TERMS =================
@@ -647,13 +655,11 @@ async function createDeposit(ctx, session, proof) {
     `💳 طلب شحن جديد\n\n` +
     `رقم الطلب: ${requestId}\n` +
     `اللاعب: ${player.username}\n` +
-    `حساب الموقع: ${player.siteLink.username}\n` +
-    `الحساب الداخلي: ${player.accountId}\n` +
-    `Telegram ID: ${id}\n` +
     `الطريقة: ${method.name}\n` +
     `المبلغ: ${money(session.amount, method.currency)}\n` +
     `الإثبات: ${proof}`,
-    keyboard
+    keyboard,
+      id
   );
 
   return requestId;
@@ -713,14 +719,12 @@ async function createWithdrawal(ctx, session, address) {
     `💸 طلب سحب جديد\n\n` +
     `رقم الطلب: ${requestId}\n` +
     `اللاعب: ${player.username}\n` +
-    `حساب الموقع: ${player.siteLink.username}\n` +
-    `الحساب الداخلي: ${player.accountId}\n` +
-    `Telegram ID: ${id}\n` +
     `المبلغ: ${money(amount, currency)}\n` +
     `العمولة: ${money(fee, currency)}\n` +
     `الصافي: ${money(net, currency)}\n` +
     `عنوان الاستلام: ${address}`,
-    keyboard
+    keyboard,
+      id
   );
 }
 
@@ -870,11 +874,11 @@ bot.on("message:text", async (ctx, next) => {
   const reply = ctx.message.reply_to_message;
   if (!reply) return next();
 
-  const match = reply.text?.match(/Telegram ID: (\d+)/);
+  const legacyMatch = reply.text?.match(/Telegram ID: (\d+)/);
+  const userId =
+    db.support?.[String(reply.message_id)] || legacyMatch?.[1];
 
-  if (!match) return next();
-
-  const userId = match[1];
+  if (!userId) return next();
 
   try {
     await bot.api.sendMessage(
