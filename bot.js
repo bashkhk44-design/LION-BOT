@@ -61,10 +61,22 @@ if (!db.players || typeof db.players !== "object" || Array.isArray(db.players)) 
 db.pendingInvites = db.pendingInvites || {};
 db.support = db.support || {};
 
+// Keep the last successfully persisted snapshot so a failed write cannot leave
+// uncommitted transaction mutations active in memory.
+let lastPersistedDB = JSON.stringify(db);
+
 function saveDB() {
   const temp = DB_FILE + ".tmp";
-  fs.writeFileSync(temp, JSON.stringify(db, null, 2));
-  fs.renameSync(temp, DB_FILE);
+  const serialized = JSON.stringify(db, null, 2);
+  try {
+    fs.writeFileSync(temp, serialized);
+    fs.renameSync(temp, DB_FILE);
+    lastPersistedDB = serialized;
+  } catch (error) {
+    // Roll back the in-memory database to the last durable snapshot.
+    db = JSON.parse(lastPersistedDB);
+    throw error;
+  }
 }
 
 // Legacy syp/usd fields are retained in storage for data preservation.
