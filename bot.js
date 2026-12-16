@@ -487,9 +487,17 @@ bot.on("message:text", async (ctx, next) => {
     player.siteLink = { username: value, status: "pending", requestedAt: new Date().toISOString() };
     saveDB();
     sessions.delete(ctx.from.id);
-    const keyboard = new InlineKeyboard().text("✅ تأكيد الملكية", \`link_ok:\${id}\`).text("❌ رفض الربط", \`link_no:\${id}\`);
+    const keyboard = new InlineKeyboard().text("✅ تأكيد الملكية", "link_ok:" + id).text("❌ رفض الربط", "link_no:" + id);
     await ctx.reply("تم استلام طلب ربط الحساب. سيبقى قيد المراجعة حتى تتحقق الإدارة من ملكيتك للحساب. لا يتم جلب رصيد الموقع أو تنفيذ عمليات عليه تلقائياً.", { reply_markup: mainKeyboard(ctx.from.id) });
-    await notifyAdmin(\`🔗 طلب ربط حساب موقع\\n\\nاسم المستخدم بالموقع: \${value}\\nحساب البوت: \${player.accountId}\\nTelegram ID: \${id}\\nالحالة: قيد التحقق\\n\\nلا تعتمد الطلب قبل التحقق المستقل من ملكية الحساب.\`, keyboard);
+    await notifyAdmin(
+      "🔗 طلب ربط حساب موقع\n\n" +
+      "اسم المستخدم بالموقع: " + value + "\n" +
+      "حساب البوت: " + player.accountId + "\n" +
+      "Telegram ID: " + id + "\n" +
+      "الحالة: قيد التحقق\n\n" +
+      "لا تعتمد الطلب قبل التحقق المستقل من ملكية الحساب.",
+      keyboard
+    );
     return;
   }
 
@@ -863,7 +871,7 @@ bot.callbackQuery(/^link_ok:(\d+)$/, async (ctx) => {
     "✅ تمت الموافقة على ربط اسم المستخدم بحساب البوت. هذا لا يزامن رصيد الموقع ولا ينفذ عمليات مالية داخله.",
     { reply_markup: mainKeyboard(id) }
   );
-  await ctx.editMessageText(\`✅ تمت الموافقة على حساب الموقع: \${player.siteLink.username}\`);
+  await ctx.editMessageText("✅ تمت الموافقة على حساب الموقع: " + player.siteLink.username);
   return ctx.answerCallbackQuery("تم اعتماد الربط.");
 });
 
