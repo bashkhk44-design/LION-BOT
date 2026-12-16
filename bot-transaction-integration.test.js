@@ -1,0 +1,254 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+
+const originalFs = {
+  existsSync: fs.existsSync,
+  readFileSync: fs.readFileSync,
+  writeFileSync: fs.writeFileSync,
+  renameSync: fs.renameSync
+};
+const databasePath = path.join(__dirname, "lion_database.json");
+let databaseText = "";
+let temporaryDatabaseText = "";
+
+fs.existsSync = function (filePath) {
+  if (filePath === databasePath) return true;
+  return originalFs.existsSync.apply(this, arguments);
+};
+fs.readFileSync = function (filePath, ...args) {
+  if (filePath === databasePath) return databaseText;
+  return originalFs.readFileSync.call(this, filePath, ...args);
+};
+fs.writeFileSync = function (filePath, data, ...args) {
+  if (filePath === databasePath + ".tmp") {
+    temporaryDatabaseText = String(data);
+    return;
+  }
+  return originalFs.writeFileSync.call(this, filePath, data, ...args);
+};
+fs.renameSync = function (from, to) {
+  if (from === databasePath + ".tmp" && to === databasePath) {
+    databaseText = temporaryDatabaseText;
+    temporaryDatabaseText = "";
+    return;
+  }
+  return originalFs.renameSync.call(this, from, to);
+};
+
+class FakeKeyboard {
+  text() { return this; }
+  row() { return this; }
+  resized() { return this; }
+  url() { return this; }
+}
+
+class FakeBot {
+  constructor() {
+    this.hearsHandlers = [];
+    this.eventHandlers = [];
+    this.callbackHandlers = [];
+    this.commandHandlers = [];
+    this.sentMessages = [];
+    this.nextMessageId = 500;
+    this.api = {
+      sendMessage: async (chatId, text, options) => {
+        this.sentMessages.push({ chatId, text, options });
+        return { message_id: this.nextMessageId++ };
+      }
+    };
+    FakeBot.last = this;
+  }
+  hears(trigger, handler) { this.hearsHandlers.push({ trigger, handler }); }
+  on(event, handler) { this.eventHandlers.push({ event, handler }); }
+  callbackQuery(trigger, handler) { this.callbackHandlers.push({ trigger, handler }); }
+  command(name, handler) { this.commandHandlers.push({ name, handler }); }
+  catch() {}
+  start() {}
+}
+FakeBot.last = null;
+
+function syntheticDatabase() {
+  return {
+    players: {
+      "1001": {
+        telegramId: "1001",
+        accountId: "LION-123456",
+        username: "SyntheticPlayer",
+        siteLink: { username: "SyntheticSite", status: "approved" }
+      },
+      "1002": {
+        telegramId: "1002",
+        accountId: "LION-123457",
+        username: "SecondSyntheticPlayer",
+        siteLink: { username: "SecondSyntheticSite", status: "approved" }
+      }
+    },
+    deposits: {},
+    withdrawals: {},
+    counters: { deposit: 1000, withdrawal: 2000 },
+    support: {},
+    acceptedTerms: {},
+    pendingInvites: {}
+  };
+}
+
+function bootBot() {
+  databaseText = JSON.stringify(syntheticDatabase());
+  temporaryDatabaseText = "";
+  process.env.TELEGRAM_BOT_TOKEN = "synthetic-test-token";
+  process.env.ADMIN_ID = "9001";
+
+  const botPath = path.join(__dirname, "bot.js");
+  delete require.cache[botPath];
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "grammy") {
+      return { Bot: FakeBot, Keyboard: FakeKeyboard, InlineKeyboard: FakeKeyboard };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  try {
+    require(botPath);
+  } finally {
+    Module._load = originalLoad;
+  }
+  return FakeBot.last;
+}
+
+function context(text, userId) {
+  const replies = [];
+  const answers = [];
+  const edits = [];
+  return {
+    from: { id: userId },
+    message: { text },
+    replies,
+    answers,
+    edits,
+    reply: async (message, options) => { replies.push({ message, options }); },
+    answerCallbackQuery: async value => { answers.push(value); },
+    editMessageText: async value => { edits.push(value); }
+  };
+}
+
+async function hear(bot, text, userId = 1001) {
+  const entry = bot.hearsHandlers.find(({ trigger }) =>
+    trigger === text || (Array.isArray(trigger) && trigger.includes(text))
+  );
+  assert.ok(entry, "missing hears handler for " + text);
+  const ctx = context(text, userId);
+  await entry.handler(ctx);
+  return ctx;
+}
+
+async function message(bot, text, userId = 1001) {
+  const entry = bot.eventHandlers.find(({ event }) => event === "message:text");
+  assert.ok(entry, "missing message:text handler");
+  const ctx = context(text, userId);
+  await entry.handler(ctx, async () => {});
+  return ctx;
+}
+
+async function callback(bot, data, userId) {
+  const entry = bot.callbackHandlers.find(({ trigger }) => {
+    trigger.lastIndex = 0;
+    return trigger.test(data);
+  });
+  assert.ok(entry, "missing callback handler for " + data);
+  const ctx = context("", userId);
+  ctx.match = entry.trigger.exec(data);
+  await entry.handler(ctx);
+  return ctx;
+}
+
+function savedDatabase() {
+  return JSON.parse(databaseText);
+}
+
+test("bot withdrawal conversation creates a 15% request and only admin can complete it once", async () => {
+  const bot = bootBot();
+
+  await hear(bot, "💸 طلب سحب من الموقع");
+  await hear(bot, "الدولار");
+  await message(bot, "200");
+  await message(bot, "synthetic-wallet-address");
+
+  let db = savedDatabase();
+  const request = db.withdrawals["WDR-2001"];
+  assert.ok(request);
+  assert.equal(request.status, "pending");
+  assert.equal(request.amount, 200);
+  assert.equal(request.fee, 30);
+  assert.equal(request.net, 170);
+  assert.equal(request.address, "synthetic-wallet-address");
+
+  const denied = await callback(bot, "wd_ok:WDR-2001", 1001);
+  assert.ok(denied.answers.includes("غير مصرح."));
+  assert.equal(savedDatabase().withdrawals["WDR-2001"].status, "pending");
+
+  await callback(bot, "wd_ok:WDR-2001", 9001);
+  db = savedDatabase();
+  assert.equal(db.withdrawals["WDR-2001"].status, "completed");
+  assert.ok(db.withdrawals["WDR-2001"].processedAt);
+
+  const repeated = await callback(bot, "wd_ok:WDR-2001", 9001);
+  assert.ok(repeated.answers.some(value => String(value).includes("غير متاح")));
+  assert.equal(savedDatabase().withdrawals["WDR-2001"].status, "completed");
+});
+
+test("bot deposit conversation rejects duplicate references and admin rejection is terminal", async () => {
+  const bot = bootBot();
+
+  await hear(bot, "💳 طلب شحن الموقع");
+  await hear(bot, "شام كاش - ليرة");
+  await message(bot, "2500");
+  await message(bot, "123456789");
+
+  let db = savedDatabase();
+  assert.equal(db.deposits["DEP-1001"].status, "pending");
+  assert.equal(db.deposits["DEP-1001"].proof, "123456789");
+
+  await hear(bot, "💳 طلب شحن الموقع", 1002);
+  await hear(bot, "شام كاش - ليرة", 1002);
+  await message(bot, "1500", 1002);
+  await message(bot, "123456789", 1002);
+
+  db = savedDatabase();
+  assert.equal(Object.keys(db.deposits).length, 1);
+  assert.equal(db.counters.deposit, 1001);
+
+  await callback(bot, "dep_no:DEP-1001", 9001);
+  db = savedDatabase();
+  assert.equal(db.deposits["DEP-1001"].status, "rejected");
+  assert.ok(db.deposits["DEP-1001"].processedAt);
+
+  const repeated = await callback(bot, "dep_ok:DEP-1001", 9001);
+  assert.ok(repeated.answers.some(value => String(value).includes("غير متاح")));
+  assert.equal(savedDatabase().deposits["DEP-1001"].status, "rejected");
+});
+
+test("bot blocks withdrawal entry for a player without approved site account", async () => {
+  const bot = bootBot();
+  const db = syntheticDatabase();
+  db.players["1001"].siteLink.status = "pending";
+  databaseText = JSON.stringify(db);
+  const isolatedBot = bootBot();
+
+  const result = await hear(isolatedBot, "الدولار");
+  assert.ok(result.replies.some(reply => reply.message.includes("انتظر موافقة الإدارة")));
+  assert.equal(savedDatabase().withdrawals && Object.keys(savedDatabase().withdrawals).length, 0);
+});
+
+test.after(() => {
+  fs.existsSync = originalFs.existsSync;
+  fs.readFileSync = originalFs.readFileSync;
+  fs.writeFileSync = originalFs.writeFileSync;
+  fs.renameSync = originalFs.renameSync;
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  delete process.env.ADMIN_ID;
+});
