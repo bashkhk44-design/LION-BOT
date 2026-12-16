@@ -18,6 +18,7 @@ let temporaryDatabaseText = "";
 let failDatabaseWrite = false;
 let failDatabaseRename = false;
 let failDatabaseRenameOnCall = null;
+let failInboxCompletionWrite = false;
 let databaseRenameCalls = 0;
 let failNextTelegramSend = false;
 
@@ -40,7 +41,11 @@ fs.writeFileSync = function (filePath, data, ...args) {
 fs.renameSync = function (from, to) {
   if (from === databasePath + ".tmp" && to === databasePath) {
     databaseRenameCalls += 1;
-    if (failDatabaseRename || databaseRenameCalls === failDatabaseRenameOnCall) {
+    const candidate = JSON.parse(String(temporaryDatabaseText || "{}"));
+    const targetInboxCompletion = failInboxCompletionWrite &&
+      candidate.inbox?.["71020"]?.status === "completed" &&
+      candidate.deposits?.["DEP-1001"]?.status === "completed";
+    if (failDatabaseRename || databaseRenameCalls === failDatabaseRenameOnCall || targetInboxCompletion) {
       throw new Error("synthetic database rename failure");
     }
     databaseText = temporaryDatabaseText;
@@ -144,6 +149,7 @@ function bootBot(initialDatabase = syntheticDatabase()) {
   temporaryDatabaseText = "";
   databaseRenameCalls = 0;
   failDatabaseRenameOnCall = null;
+  failInboxCompletionWrite = false;
   process.env.TELEGRAM_BOT_TOKEN = "synthetic-test-token";
   process.env.ADMIN_ID = "9001";
 
@@ -575,10 +581,9 @@ test("transaction committed before inbox completion is parked and never replayed
     }
   };
 
-  // Five writes cover Inbox receipt/processing, the business decision,
-  // and the Outbox sending/sent transitions. Fail the sixth (Inbox completion).
-  databaseRenameCalls = 0;
-  failDatabaseRenameOnCall = 6;
+  // Fail only when the durable candidate contains both the committed
+  // business decision and the Inbox completed marker.
+  failInboxCompletionWrite = true;
   await assert.rejects(bot.handleUpdate(update), /synthetic database rename failure/);
   let persisted = savedDatabase();
   assert.equal(persisted.deposits["DEP-1001"].status, "completed");
@@ -667,6 +672,7 @@ test.after(() => {
   failDatabaseWrite = false;
   failDatabaseRename = false;
   failDatabaseRenameOnCall = null;
+  failInboxCompletionWrite = false;
   databaseRenameCalls = 0;
   failNextTelegramSend = false;
   delete process.env.TELEGRAM_BOT_TOKEN;
