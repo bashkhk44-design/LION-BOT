@@ -67,7 +67,7 @@ function buildWithdrawalRequest(input) {
   } = input || {};
 
   if (!hasApprovedSiteAccount(player)) return failure("site_account_not_approved");
-  if (!Number.isFinite(amount) || amount <= 0) return failure("invalid_amount");
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000000) return failure("invalid_amount");
   if (currency !== "SYP" && currency !== "USD") return failure("invalid_currency");
   if (typeof address !== "string" || !address.trim()) return failure("invalid_withdrawal_address");
   if (typeof requestId !== "string" || !requestId) return failure("invalid_request_id");
@@ -95,7 +95,7 @@ function buildWithdrawalRequest(input) {
 
 function transitionRequest(input) {
   const { request, actorId, adminId, outcome, now = new Date().toISOString() } = input || {};
-  if (String(actorId) !== String(adminId)) return failure("unauthorized");
+  if (actorId == null || adminId == null || String(actorId) !== String(adminId)) return failure("unauthorized");
   if (!request || request.status !== "pending") return failure("request_not_pending");
   if (outcome !== "completed" && outcome !== "rejected") return failure("invalid_outcome");
 
