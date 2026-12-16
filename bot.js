@@ -397,7 +397,7 @@ bot.hears(["الليرة السورية", "الدولار"], async (ctx) => {
 
   await ctx.reply(
     `أرسل مبلغ السحب بعملة ${currency === "SYP" ? "الليرة السورية" : "الدولار"}.\n\n` +
-    `عمولة السحب 10% فقط.\n` +
+    `عمولة السحب 15% فقط.\n` +
     `سيظهر لك المبلغ الصافي قبل إرسال الطلب.`,
     { reply_markup: cancelKeyboard() }
   );
@@ -552,7 +552,7 @@ bot.on("message:text", async (ctx, next) => {
       return ctx.reply("أرسل مبلغاً صحيحاً.");
     }
 
-    const fee = amount * 0.10;
+    const fee = amount * 0.15;
     const net = amount - fee;
 
     session.amount = amount;
@@ -563,7 +563,7 @@ bot.on("message:text", async (ctx, next) => {
     await ctx.reply(
       `📋 تفاصيل طلب السحب:\n\n` +
       `المبلغ: ${money(amount, session.currency)}\n` +
-      `العمولة 10%: ${money(fee, session.currency)}\n` +
+      `العمولة 15%: ${money(fee, session.currency)}\n` +
       `المبلغ الذي ستستلمه: ${money(net, session.currency)}\n\n` +
       `📩 أرسل عنوان شام كاش أو سيرياتيل كاش الخاص بك لاستلام المبلغ:`,
       { reply_markup: cancelKeyboard() }
@@ -720,7 +720,7 @@ async function createWithdrawal(ctx, session, address) {
     `📋 تم استلام طلب السحب.\n\n` +
     `رقم الطلب: ${requestId}\n` +
     `المبلغ المطلوب: ${money(amount, currency)}\n` +
-    `العمولة 10%: ${money(fee, currency)}\n` +
+    `العمولة 15%: ${money(fee, currency)}\n` +
     `المبلغ الصافي: ${money(net, currency)}\n\n` +
     `الحالة: قيد المراجعة.\nسيتم إشعارك عند تنفيذ الطلب.`,
     { reply_markup: mainKeyboard(ctx.from.id) }
@@ -809,7 +809,7 @@ bot.callbackQuery(/^wd_ok:(.+)$/, async (ctx) => {
     `✅ تم تحويل المبلغ بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
     `المبلغ المطلوب: ${money(request.amount, request.currency)}\n` +
-    `عمولة السحب 10%: ${money(request.fee, request.currency)}\n` +
+    `عمولة السحب 15%: ${money(request.fee, request.currency)}\n` +
     `المبلغ الصافي الذي أكدت الإدارة تحويله: ${money(request.net, request.currency)}`
   );
 
