@@ -19,6 +19,7 @@ let failDatabaseWrite = false;
 let failDatabaseRename = false;
 let failDatabaseRenameOnCall = null;
 let failInboxCompletionWrite = false;
+let capturedInboxCompletionCrashSnapshot = null;
 let databaseRenameCalls = 0;
 let failNextTelegramSend = false;
 
@@ -45,6 +46,9 @@ fs.renameSync = function (from, to) {
     const targetInboxCompletion = failInboxCompletionWrite &&
       candidate.inbox?.["71020"]?.status === "completed" &&
       candidate.deposits?.["DEP-1001"]?.status === "completed";
+    if (targetInboxCompletion) {
+      capturedInboxCompletionCrashSnapshot = databaseText;
+    }
     if (failDatabaseRename || databaseRenameCalls === failDatabaseRenameOnCall || targetInboxCompletion) {
       throw new Error("synthetic database rename failure");
     }
@@ -150,6 +154,7 @@ function bootBot(initialDatabase = syntheticDatabase()) {
   databaseRenameCalls = 0;
   failDatabaseRenameOnCall = null;
   failInboxCompletionWrite = false;
+  capturedInboxCompletionCrashSnapshot = null;
   process.env.TELEGRAM_BOT_TOKEN = "synthetic-test-token";
   process.env.ADMIN_ID = "9001";
 
@@ -584,6 +589,7 @@ test("transaction committed before inbox completion is parked and never replayed
   // Fail only when the durable candidate contains both the committed
   // business decision and the Inbox completed marker.
   const messagesBeforeDecision = bot.sentMessages.length;
+  capturedInboxCompletionCrashSnapshot = null;
   failInboxCompletionWrite = true;
   await assert.rejects(bot.handleUpdate(update), /synthetic database rename failure/);
   let persisted = savedDatabase();
@@ -597,12 +603,15 @@ test("transaction committed before inbox completion is parked and never replayed
   assert.equal(playerNotice.attempts, 1);
   assert.equal(bot.sentMessages.length, messagesBeforeDecision + 1);
 
-  // Model a hard stop at this boundary: durable Inbox state remains processing.
-  persisted.inbox["71020"].status = "processing";
-  delete persisted.inbox["71020"].lastError;
-  databaseText = JSON.stringify(persisted);
+  // The last durable snapshot captured before the failed completion write
+  // is exactly the state a hard process stop would leave on disk.
+  assert.ok(capturedInboxCompletionCrashSnapshot);
+  const crashSnapshot = JSON.parse(capturedInboxCompletionCrashSnapshot);
+  assert.equal(crashSnapshot.deposits["DEP-1001"].status, "completed");
+  assert.equal(crashSnapshot.inbox["71020"].status, "processing");
+  databaseText = capturedInboxCompletionCrashSnapshot;
 
-  bot = bootBot(persisted);
+  bot = bootBot(crashSnapshot);
   await bot.startOptions.onStart({ username: "synthetic-bot" });
   assert.equal(bot.recoveredUpdates.length, 0);
   assert.equal(savedDatabase().inbox["71020"].status, "processing");
@@ -680,6 +689,7 @@ test.after(() => {
   failDatabaseRename = false;
   failDatabaseRenameOnCall = null;
   failInboxCompletionWrite = false;
+  capturedInboxCompletionCrashSnapshot = null;
   databaseRenameCalls = 0;
   failNextTelegramSend = false;
   delete process.env.TELEGRAM_BOT_TOKEN;
