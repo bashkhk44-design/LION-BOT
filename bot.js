@@ -438,6 +438,9 @@ bot.hears("👤 إنشاء حساب", async (ctx) => {
   if (db.players[id]?.siteLink?.status === "approved") {
     return ctx.reply(`لديك حساب موقع معتمد مسبقاً: ${db.players[id].siteLink.username}`, { reply_markup: mainKeyboard() });
   }
+  if (db.players[id] && !sitePolicy.canRequestSiteAccount(db.players[id])) {
+    return ctx.reply("لا توجد فرصة متاحة لإنشاء حساب موقع إضافي لهذا الحساب.", { reply_markup: mainKeyboard() });
+  }
 
   if (Object.values(db.pendingSiteRegistrations || {}).some(r => String(r.telegramId) === id && r.status === "pending")) {
     return ctx.reply("لديك طلب إنشاء حساب قيد مراجعة الكاشيرة بالفعل.", { reply_markup: mainKeyboard() });
@@ -651,6 +654,7 @@ bot.on("message:text", async (ctx, next) => {
   // Registration: collect only a bot display name; never request a password.
   if (session.step === "register_username") {
     if (player?.siteLink?.status === "approved") { sessions.delete(ctx.from.id); return ctx.reply("لديك حساب موقع معتمد مسبقاً.", { reply_markup: mainKeyboard() }); }
+    if (player && !sitePolicy.canRequestSiteAccount(player)) { sessions.delete(ctx.from.id); return ctx.reply("لا توجد فرصة متاحة لإنشاء حساب موقع إضافي لهذا الحساب.", { reply_markup: mainKeyboard() }); }
     if (!sitePolicy.validSiteUsername(value)) return ctx.reply("اسم المستخدم يجب أن يتكون من 3 إلى 40 حرفاً إنجليزياً فقط، دون أرقام أو مسافات أو رموز.");
     const normalized = value.toLowerCase();
     const duplicate = Object.values(db.players).some(p => p?.siteLink?.username?.toLowerCase() === normalized && p.siteLink.status !== "rejected") ||
@@ -1005,6 +1009,7 @@ bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
   if (!request || request.status !== "pending") return ctx.answerCallbackQuery("طلب التسجيل غير متاح أو تمت معالجته.");
   const existingPlayer = db.players[String(request.telegramId)] || null;
   if (existingPlayer?.siteLink?.status === "approved") return ctx.answerCallbackQuery("يوجد حساب موقع معتمد لهذا اللاعب بالفعل.");
+  if (existingPlayer && !sitePolicy.canRequestSiteAccount(existingPlayer)) return ctx.answerCallbackQuery("لا توجد فرصة متاحة لإنشاء حساب إضافي.");
   const duplicate = Object.entries(db.players).some(([otherId, p]) => otherId !== String(request.telegramId) && p?.siteLink?.status === "approved" && String(p.siteLink.username || "").toLowerCase() === request.username.toLowerCase());
   if (duplicate) return ctx.answerCallbackQuery("اسم المستخدم معتمد لحساب آخر.");
   let player = existingPlayer;
@@ -1015,9 +1020,9 @@ bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
     player = { telegramId: String(request.telegramId), accountId, username: request.username, ownerId: (db.pendingInvites && db.pendingInvites[String(request.telegramId)]) || null, createdAt: new Date().toISOString() };
     db.players[String(request.telegramId)] = player;
   }
-  player.siteAccountCreations = Math.max(1, Number(player.siteAccountCreations) || 0);
-  player.siteAccountReplacementUsed = player.siteAccountReplacementUsed === true;
-  player.siteLink = { username: request.username, status: "approved", requestedAt: request.createdAt, reviewedAt: new Date().toISOString(), reviewedBy: String(ctx.from.id) };
+  player.siteLink = { username: request.username, status: "pending", requestedAt: request.createdAt };
+  const approval = sitePolicy.approveSiteAccount(player, ctx.from.id);
+  if (!approval.ok) return ctx.answerCallbackQuery("لا توجد فرصة متاحة لاعتماد حساب إضافي.");
   delete db.pendingInvites[String(request.telegramId)];
   request.status = "approved"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
   saveDB();
