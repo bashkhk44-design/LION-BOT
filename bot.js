@@ -246,6 +246,7 @@ bot.use(async (ctx, next) => {
 // They are not read by the player interface or used for transactions.
 
 const sessions = new Map();
+const pendingBroadcasts = new Map();
 
 async function isRequiredChannelMember(userId) {
   try {
@@ -1217,11 +1218,74 @@ bot.callbackQuery(/^link_no:(\d+)$/, async (ctx) => {
   return ctx.answerCallbackQuery("تم رفض الربط.");
 });
 
+// ================= ADMIN BROADCAST =================
+
+bot.callbackQuery(/^admin_broadcast_start$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  sessions.set(ctx.from.id, { step: "admin_broadcast_message" });
+  await ctx.answerCallbackQuery();
+  return ctx.reply("📢 اكتب نص الرسالة التي تريد إرسالها إلى جميع اللاعبين. لن تُرسل قبل معاينتها وتأكيدك.");
+});
+
+bot.callbackQuery(/^admin_broadcast_cancel$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  pendingBroadcasts.delete(String(ctx.from.id));
+  await ctx.answerCallbackQuery("تم إلغاء الإرسال.");
+  return ctx.editMessageText("❌ تم إلغاء الرسالة الجماعية.");
+});
+
+bot.callbackQuery(/^admin_broadcast_confirm$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const adminId = String(ctx.from.id);
+  const draft = pendingBroadcasts.get(adminId);
+  if (!draft || draft.status !== "pending") return ctx.answerCallbackQuery("لا توجد رسالة معلقة للإرسال.");
+
+  draft.status = "sending";
+  pendingBroadcasts.set(adminId, draft);
+  await ctx.answerCallbackQuery("بدأ إرسال الرسالة.");
+
+  const recipients = Object.keys(db.players || {}).filter(id => /^\d+$/.test(id) && id !== adminId);
+  let sent = 0;
+  let failed = 0;
+  for (const recipientId of recipients) {
+    try {
+      await bot.api.sendMessage(Number(recipientId), draft.text);
+      sent += 1;
+    } catch (error) {
+      failed += 1;
+      console.error("Broadcast delivery failed for one recipient:", String(error?.error_code || error?.name || "telegram_api_error"));
+    }
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+
+  pendingBroadcasts.delete(adminId);
+  const report = "📢 انتهى الإرسال الجماعي.\n\n" +
+    "إجمالي اللاعبين المستهدفين: " + recipients.length + "\n" +
+    "تم الإرسال: " + sent + "\n" +
+    "فشل الإرسال: " + failed;
+  await ctx.editMessageText(report);
+  return ctx.reply(report);
+});
+
 // ================= SUPPORT REPLIES =================
 
 // Admin replies directly to the notification message.
 bot.on("message:text", async (ctx, next) => {
   if (!isAdmin(ctx)) return next();
+
+  const adminSession = sessions.get(ctx.from.id);
+  if (adminSession?.step === "admin_broadcast_message") {
+    sessions.delete(ctx.from.id);
+    const text = String(ctx.message.text || "").trim();
+    if (!text) return ctx.reply("الرسالة فارغة. ابدأ من /admin ثم اختر الإرسال الجماعي.");
+    if (text.length > 4000) return ctx.reply("الرسالة طويلة جداً. الحد الأقصى 4000 حرف. ابدأ من /admin وحاول مجدداً.");
+    pendingBroadcasts.set(String(ctx.from.id), { text, status: "pending" });
+    const keyboard = new InlineKeyboard()
+      .text("✅ تأكيد الإرسال للجميع", "admin_broadcast_confirm")
+      .row()
+      .text("❌ إلغاء", "admin_broadcast_cancel");
+    return ctx.reply("👁️ معاينة الرسالة الجماعية:\n\n" + text + "\n\nلن تصل الرسالة للاعبين إلا بعد الضغط على تأكيد.", { reply_markup: keyboard });
+  }
 
   const reply = ctx.message.reply_to_message;
   if (!reply) return next();
@@ -1365,7 +1429,8 @@ bot.command("admin", async (ctx) => {
     `طلبات الشحن المعلقة: ${deposits}\n` +
     `طلبات السحب المعلقة: ${withdrawals}\n` +
     `طلبات إنشاء الحساب المعلقة: ${registrations}\n\n` +
-    `للتفاصيل استخدم /queues و /audit`
+    `للتفاصيل استخدم /queues و /audit`,
+    { reply_markup: new InlineKeyboard().text("📢 إرسال رسالة جماعية", "admin_broadcast_start") }
   );
 });
 
