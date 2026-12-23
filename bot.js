@@ -478,7 +478,7 @@ bot.hears("👤 إنشاء حساب", async (ctx) => {
     return ctx.reply("لديك طلب إنشاء حساب قيد مراجعة الكاشيرة بالفعل.", { reply_markup: mainKeyboard() });
   }
   sessions.set(ctx.from.id, { step: "register_username" });
-  await ctx.reply("أرسل اسم المستخدم الذي تريده على الموقع. يُسمح بالأحرف الإنجليزية فقط (3 إلى 40 حرفاً).", { reply_markup: cancelKeyboard() });
+  await ctx.reply("لإنشاء الحساب، اكتب اسم مستخدم يحتوي على أحرف إنجليزية وأرقام (3 إلى 40 خانة).", { reply_markup: cancelKeyboard() });
 });
 
 
@@ -659,7 +659,7 @@ bot.on("message:text", async (ctx, next) => {
       return ctx.reply("لا توجد فرصة متاحة لطلب ربط حساب موقع آخر.", { reply_markup: mainKeyboard(ctx.from.id) });
     }
     if (!sitePolicy.validSiteUsername(value)) {
-      return ctx.reply("اسم المستخدم يجب أن يتكون من 3 إلى 40 حرفاً إنجليزياً فقط، دون أرقام أو مسافات أو رموز.");
+      return ctx.reply("اسم المستخدم يجب أن يحتوي على أحرف إنجليزية وأرقام، من 3 إلى 40 خانة، دون مسافات أو رموز.");
     }
     const normalized = value.toLowerCase();
     const duplicate = Object.entries(db.players).some(([playerId, p]) =>
@@ -687,7 +687,7 @@ bot.on("message:text", async (ctx, next) => {
   if (session.step === "register_username") {
     if (player?.siteLink?.status === "approved") { sessions.delete(ctx.from.id); return ctx.reply("لديك حساب موقع معتمد مسبقاً.", { reply_markup: mainKeyboard() }); }
     if (player && !sitePolicy.canRequestSiteAccount(player)) { sessions.delete(ctx.from.id); return ctx.reply("لا توجد فرصة متاحة لإنشاء حساب موقع إضافي لهذا الحساب.", { reply_markup: mainKeyboard() }); }
-    if (!sitePolicy.validSiteUsername(value)) return ctx.reply("اسم المستخدم يجب أن يتكون من 3 إلى 40 حرفاً إنجليزياً فقط، دون أرقام أو مسافات أو رموز.");
+    if (!sitePolicy.validSiteUsername(value)) return ctx.reply("اسم المستخدم يجب أن يحتوي على أحرف إنجليزية وأرقام، من 3 إلى 40 خانة، دون مسافات أو رموز.");
     const normalized = value.toLowerCase();
     const duplicate = Object.values(db.players).some(p => p?.siteLink?.username?.toLowerCase() === normalized && p.siteLink.status !== "rejected") ||
       Object.values(db.pendingSiteRegistrations || {}).some(r => r?.username?.toLowerCase() === normalized && r.status === "pending");
