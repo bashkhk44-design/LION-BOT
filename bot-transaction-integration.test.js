@@ -932,6 +932,44 @@ test("cashier registration cannot bypass the two-account lifetime limit", async 
 });
 
 
+test("admin broadcast previews first, requires confirmation, and reports per-player delivery", async () => {
+  const bot = bootBot();
+  const adminCommand = bot.commandHandlers.find(entry => entry.name === "admin");
+  assert.ok(adminCommand);
+
+  const deniedMenu = context("/admin", 1001);
+  await adminCommand.handler(deniedMenu);
+  assert.equal(deniedMenu.replies.length, 0);
+
+  const adminMenu = context("/admin", 9001);
+  await adminCommand.handler(adminMenu);
+  assert.equal(adminMenu.replies.length, 1);
+  assert.match(adminMenu.replies[0].message, /عدد اللاعبين/);
+  assert.equal(adminMenu.replies[0].options.reply_markup.inline_keyboard[0][0].callback_data, "admin_broadcast_start");
+
+  const deniedStart = await callback(bot, "admin_broadcast_start", 1001);
+  assert.ok(deniedStart.answers.includes("غير مصرح."));
+
+  await callback(bot, "admin_broadcast_start", 9001);
+  const draft = await message(bot, "📣 إعلان تجريبي لجميع اللاعبين", 9001);
+  assert.match(draft.replies[0].message, /معاينة الرسالة الجماعية/);
+  assert.match(draft.replies[0].message, /إعلان تجريبي لجميع اللاعبين/);
+  assert.equal(bot.sentMessages.length, 0);
+
+  failNextTelegramSend = true;
+  const result = await callback(bot, "admin_broadcast_confirm", 9001);
+  assert.ok(result.edits[0].includes("إجمالي اللاعبين المستهدفين: 2"));
+  assert.ok(result.edits[0].includes("تم الإرسال: 1"));
+  assert.ok(result.edits[0].includes("فشل الإرسال: 1"));
+  assert.equal(bot.sentMessages.length, 1);
+  assert.equal(bot.sentMessages[0].chatId, 1002);
+  assert.equal(bot.sentMessages[0].text, "📣 إعلان تجريبي لجميع اللاعبين");
+
+  const repeated = await callback(bot, "admin_broadcast_confirm", 9001);
+  assert.ok(repeated.answers.includes("لا توجد رسالة معلقة للإرسال."));
+  assert.equal(bot.sentMessages.length, 1);
+});
+
 test("admin decisions are persisted to a private audit trail without player or payment secrets", async () => {
   const db = syntheticDatabase();
   db.deposits = {
