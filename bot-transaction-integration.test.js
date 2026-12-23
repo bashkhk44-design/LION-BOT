@@ -786,7 +786,7 @@ test("player history shows only that player's latest deposits and withdrawals wi
   assert.match(report, /DEP-1001/);
   assert.match(report, /WDR-2001/);
   assert.match(report, /قيد المراجعة/);
-  assert.match(report, /العمولة: 0\\.00 \$/);
+  assert.match(report, /العمولة: 0\.00 \$/);
   assert.doesNotMatch(report, /DEP-1002|OTHER-PLAYER-PROOF|SYNTHETIC-PRIVATE-PROOF|SYNTHETIC-PRIVATE-ADDRESS|Telegram ID/);
 });
 
