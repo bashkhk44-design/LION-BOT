@@ -652,7 +652,7 @@ bot.hears("📢 إرسال رسالة للاعبين", async ctx => {
 });
 
 async function broadcastToPlayers(messageText) {
-  const playerIds = Object.keys(db.players || {}).filter(id => /^\\d+$/.test(id));
+  const playerIds = Object.keys(db.players || {}).filter(id => /^\d+$/.test(id));
   let sent = 0;
   let failed = 0;
 
