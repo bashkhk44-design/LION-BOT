@@ -18,7 +18,7 @@ function canDeleteSiteAccount(player) {
     accountCount(player) === 1 && !replacementUsed(player));
 }
 function validSiteUsername(value) {
-  return typeof value === "string" && value.length >= 3 && value.length <= 40 && /^[A-Za-z]+$/.test(value);
+  return typeof value === "string" && value.length >= 3 && value.length <= 40 && /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]+$/.test(value);
 }
 function approveSiteAccount(player, reviewedBy, now = new Date().toISOString()) {
   if (!player || player.siteLink?.status !== "pending" || !validSiteUsername(player.siteLink.username)) {
