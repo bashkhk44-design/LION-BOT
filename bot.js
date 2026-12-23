@@ -1236,6 +1236,12 @@ bot.callbackQuery(/^link_no:(\d+)$/, async (ctx) => {
 
 // ================= ADMIN BROADCAST =================
 
+bot.command("broadcast", async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  sessions.set(ctx.from.id, { step: "admin_broadcast_message" });
+  return ctx.reply("📢 اكتب نص الرسالة التي تريد إرسالها إلى جميع اللاعبين. لن تُرسل قبل معاينتها وتأكيدك.");
+});
+
 bot.callbackQuery(/^admin_broadcast_start$/, async (ctx) => {
   if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
   sessions.set(ctx.from.id, { step: "admin_broadcast_message" });
