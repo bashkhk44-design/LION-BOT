@@ -84,14 +84,14 @@ test("withdrawal rejects amounts above the transaction ceiling", () => {
   assert.deepEqual(result, { ok: false, reason: "invalid_amount" });
 });
 
-test("withdrawal calculates the required 15 percent commission and net amount", () => {
+test("withdrawal applies zero commission and preserves the full net amount", () => {
   const result = policy.buildWithdrawalRequest({
     player, amount: 200, currency: "USD", address: " synthetic-address ",
     requestId: "WDR-TEST-1", telegramId: "synthetic-100"
   });
   assert.equal(result.ok, true);
-  assert.equal(result.request.fee, 30);
-  assert.equal(result.request.net, 170);
+  assert.equal(result.request.fee, 0);
+  assert.equal(result.request.net, 200);
   assert.equal(result.request.address, "synthetic-address");
   assert.equal(result.request.status, "pending");
 });
