@@ -1073,8 +1073,6 @@ bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
   const approval = sitePolicy.approveSiteAccount(player, ctx.from.id);
   if (!approval.ok) return ctx.answerCallbackQuery("لا توجد فرصة متاحة لاعتماد حساب إضافي.");
   delete db.pendingInvites[String(request.telegramId)];
-  request.status = "approved"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
-  recordAdminDecision("cashier_registration", request.id, "approved", ctx.from.id, request.reviewedAt);
   await bot.api.sendMessage(
     Number(request.telegramId),
     "✅ تم إنشاء حسابك بنجاح على الموقع واعتماده.\nاسم المستخدم: " + request.username +
