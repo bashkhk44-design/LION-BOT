@@ -356,7 +356,7 @@ test("pending and terminal transaction states survive a simulated bot restart", 
     item.status === "sent" &&
     item.text.includes("مكافأة الشحن 20% التي أضافتها الإدارة يدوياً") &&
     item.text.includes("360") &&
-    item.text.includes("2160")
+    item.text.includes("2,160")
   ));
   assert.equal(persisted.deposits["DEP-1001"].status, "completed");
 
