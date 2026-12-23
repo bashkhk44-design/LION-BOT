@@ -713,6 +713,22 @@ bot.hears("🏠 القائمة الرئيسية", async (ctx) => {
 // ================= USER MESSAGES =================
 
 bot.on("message:text", async (ctx, next) => {
+  if (isAdmin(ctx)) {
+  const adminSession = sessions.get(ctx.from.id);
+  if (adminSession?.step === "admin_broadcast_message") {
+    sessions.delete(ctx.from.id);
+    const text = String(ctx.message.text || "").trim();
+    if (!text) return ctx.reply("الرسالة فارغة. ابدأ من /admin ثم اختر الإرسال الجماعي.");
+    if (text.length > 4000) return ctx.reply("الرسالة طويلة جداً. الحد الأقصى 4000 حرف. ابدأ من /admin وحاول مجدداً.");
+    pendingBroadcasts.set(String(ctx.from.id), { text, status: "pending" });
+    const keyboard = new InlineKeyboard()
+      .text("✅ تأكيد الإرسال للجميع", "admin_broadcast_confirm")
+      .row()
+      .text("❌ إلغاء", "admin_broadcast_cancel");
+    return ctx.reply("👁️ معاينة الرسالة الجماعية:\n\n" + text + "\n\nلن تصل الرسالة للاعبين إلا بعد الضغط على تأكيد.", { reply_markup: keyboard });
+  }
+
+  }
   const id = String(ctx.from.id);
   const session = sessions.get(ctx.from.id);
   const player = getPlayer(id);
@@ -1272,20 +1288,6 @@ bot.callbackQuery(/^admin_broadcast_confirm$/, async (ctx) => {
 // Admin replies directly to the notification message.
 bot.on("message:text", async (ctx, next) => {
   if (!isAdmin(ctx)) return next();
-
-  const adminSession = sessions.get(ctx.from.id);
-  if (adminSession?.step === "admin_broadcast_message") {
-    sessions.delete(ctx.from.id);
-    const text = String(ctx.message.text || "").trim();
-    if (!text) return ctx.reply("الرسالة فارغة. ابدأ من /admin ثم اختر الإرسال الجماعي.");
-    if (text.length > 4000) return ctx.reply("الرسالة طويلة جداً. الحد الأقصى 4000 حرف. ابدأ من /admin وحاول مجدداً.");
-    pendingBroadcasts.set(String(ctx.from.id), { text, status: "pending" });
-    const keyboard = new InlineKeyboard()
-      .text("✅ تأكيد الإرسال للجميع", "admin_broadcast_confirm")
-      .row()
-      .text("❌ إلغاء", "admin_broadcast_cancel");
-    return ctx.reply("👁️ معاينة الرسالة الجماعية:\n\n" + text + "\n\nلن تصل الرسالة للاعبين إلا بعد الضغط على تأكيد.", { reply_markup: keyboard });
-  }
 
   const reply = ctx.message.reply_to_message;
   if (!reply) return next();
