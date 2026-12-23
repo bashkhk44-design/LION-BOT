@@ -744,7 +744,7 @@ test("player history shows only that player's latest deposits and withdrawals wi
     "DEP-1002": { id: "DEP-1002", telegramId: "2002", amount: 9999, currency: "SYP", status: "pending", createdAt: "2026-12-11T10:00:00.000Z", proof: "OTHER-PLAYER-PROOF" }
   };
   db.withdrawals = {
-    "WDR-2001": { id: "WDR-2001", telegramId: "1001", amount: 100, fee: 15, net: 85, currency: "USD", status: "pending", createdAt: "2026-12-12T10:00:00.000Z", address: "SYNTHETIC-PRIVATE-ADDRESS" }
+    "WDR-2001": { id: "WDR-2001", telegramId: "1001", amount: 100, fee: 0, net: 100, currency: "USD", status: "pending", createdAt: "2026-12-12T10:00:00.000Z", address: "SYNTHETIC-PRIVATE-ADDRESS" }
   };
   const bot = bootBot(db);
   const command = bot.commandHandlers.find(item => item.name === "history");
