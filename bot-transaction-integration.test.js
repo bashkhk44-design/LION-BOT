@@ -343,7 +343,7 @@ test("pending and terminal transaction states survive a simulated bot restart", 
     item.status === "sent" &&
     item.text.includes("مكافأة الشحن 20%") &&
     item.text.includes("360") &&
-    item.text.includes("2160") &&
+    item.text.includes("2,160") &&
     item.text.includes("تضيفها الإدارة يدوياً")
   ));
 
