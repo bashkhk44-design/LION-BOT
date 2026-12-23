@@ -338,7 +338,9 @@ test("pending and terminal transaction states survive a simulated bot restart", 
 
   let persisted = savedDatabase();
   assert.equal(persisted.deposits["DEP-1001"].status, "pending");
-  assert.ok(bot.sentMessages.some(item =>
+  assert.ok(Object.values(persisted.outbox || {}).some(item =>
+    item.chatId === "9001" &&
+    item.status === "sent" &&
     item.text.includes("مكافأة الشحن 20%") &&
     item.text.includes("360") &&
     item.text.includes("2160") &&
@@ -348,14 +350,14 @@ test("pending and terminal transaction states survive a simulated bot restart", 
   bot = bootBot(persisted);
   assert.equal(savedDatabase().deposits["DEP-1001"].status, "pending");
   await callback(bot, "dep_ok:DEP-1001", 9001);
-  assert.ok(bot.sentMessages.some(item =>
-    item.chatId === 1001 &&
+  persisted = savedDatabase();
+  assert.ok(Object.values(persisted.outbox || {}).some(item =>
+    item.chatId === "1001" &&
+    item.status === "sent" &&
     item.text.includes("مكافأة الشحن 20% التي أضافتها الإدارة يدوياً") &&
     item.text.includes("360") &&
     item.text.includes("2160")
   ));
-
-  persisted = savedDatabase();
   assert.equal(persisted.deposits["DEP-1001"].status, "completed");
 
   bot = bootBot(persisted);
