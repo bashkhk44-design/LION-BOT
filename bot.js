@@ -641,6 +641,61 @@ bot.hears("🏠 القائمة الرئيسية", async (ctx) => {
   });
 });
 
+// ================= ADMIN PLAYER BROADCAST =================
+bot.hears("📢 إرسال رسالة للاعبين", async ctx => {
+  if (!isAdmin(ctx)) return;
+  sessions.set(ctx.from.id, { step: "admin_broadcast_message" });
+  await ctx.reply(
+    "📢 أرسل نص الرسالة التي تريد إرسالها إلى جميع اللاعبين.\nالحد الأقصى 4000 حرف. اكتب «إلغاء» للتراجع.",
+    { reply_markup: cancelKeyboard() }
+  );
+});
+
+async function broadcastToPlayers(messageText) {
+  const playerIds = Object.keys(db.players || {}).filter(id => /^\d+$/.test(id));
+  let sent = 0;
+  let failed = 0;
+
+  for (let index = 0; index < playerIds.length; index += 1) {
+    try {
+      await bot.api.sendMessage(Number(playerIds[index]), messageText);
+      sent += 1;
+    } catch (_) {
+      failed += 1;
+    }
+    if (index < playerIds.length - 1) {
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+  }
+
+  return { total: playerIds.length, sent, failed };
+}
+
+bot.callbackQuery(/^admin_broadcast_confirm$/, async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const session = sessions.get(ctx.from.id);
+  if (session?.step !== "admin_broadcast_confirm" || typeof session.messageText !== "string") {
+    return ctx.answerCallbackQuery("لا توجد رسالة جاهزة للإرسال.");
+  }
+  sessions.delete(ctx.from.id);
+  const result = await broadcastToPlayers(session.messageText);
+  await ctx.editMessageText(
+    "📢 انتهى الإرسال الجماعي.\n" +
+    "إجمالي اللاعبين: " + result.total + "\n" +
+    "تم الإرسال: " + result.sent + "\n" +
+    "فشل الإرسال: " + result.failed
+  );
+  return ctx.answerCallbackQuery("اكتمل الإرسال.");
+});
+
+bot.callbackQuery(/^admin_broadcast_cancel$/, async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const session = sessions.get(ctx.from.id);
+  if (session?.step === "admin_broadcast_confirm") sessions.delete(ctx.from.id);
+  await ctx.editMessageText("تم إلغاء الرسالة الجماعية.");
+  return ctx.answerCallbackQuery("تم الإلغاء.");
+});
+
 // ================= USER MESSAGES =================
 
 bot.on("message:text", async (ctx, next) => {
@@ -650,6 +705,26 @@ bot.on("message:text", async (ctx, next) => {
   const value = ctx.message.text.trim();
 
   if (!session || value.startsWith("/")) return next();
+
+  if (session.step === "admin_broadcast_message") {
+    if (!isAdmin(ctx)) {
+      sessions.delete(ctx.from.id);
+      return ctx.reply("غير مصرح.");
+    }
+    if (!value || value.length > 4000) {
+      return ctx.reply("الرسالة يجب أن تكون بين حرف واحد و4000 حرف. أعد إرسالها أو اكتب «إلغاء».");
+    }
+    session.step = "admin_broadcast_confirm";
+    session.messageText = value;
+    const keyboard = new InlineKeyboard()
+      .text("📤 تأكيد الإرسال", "admin_broadcast_confirm")
+      .text("❌ إلغاء", "admin_broadcast_cancel");
+    return ctx.reply(
+      "👁️ معاينة الرسالة قبل الإرسال:\n\n" + value +
+      "\n\nسيتم إرسالها إلى " + Object.keys(db.players || {}).length + " لاعب. هل تؤكد؟",
+      { reply_markup: keyboard }
+    );
+  }
 
   // Website account linking: username only, pending manual ownership verification.
   if (session.step === "site_link_username") {
@@ -1286,13 +1361,16 @@ bot.command("admin", async (ctx) => {
   const registrations = Object.values(db.pendingSiteRegistrations || {})
     .filter(x => x.status === "pending").length;
 
+  const keyboard = new Keyboard().text("📢 إرسال رسالة للاعبين").resized();
+
   await ctx.reply(
     `🦁 LION GAMES ADMIN\n\n` +
     `عدد اللاعبين: ${players}\n` +
     `طلبات الشحن المعلقة: ${deposits}\n` +
     `طلبات السحب المعلقة: ${withdrawals}\n` +
     `طلبات إنشاء الحساب المعلقة: ${registrations}\n\n` +
-    `للتفاصيل استخدم /queues و /audit`
+    `للتفاصيل استخدم /queues و /audit`,
+    { reply_markup: keyboard }
   );
 });
 
