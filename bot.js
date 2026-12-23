@@ -14,6 +14,8 @@ const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const ADMIN_ID = process.env.ADMIN_ID || "5113787057";
 
 const WEBSITE_URL = process.env.WEBSITE_URL || "https://eaglebet99.com/";
+const REQUIRED_CHANNEL = process.env.REQUIRED_CHANNEL || "@Lion_Games_2026_Channel";
+const REQUIRED_CHANNEL_URL = process.env.REQUIRED_CHANNEL_URL || "https://t.me/Lion_Games_2026_Channel";
 
 const PAYMENTS = {
   sham_syp: "46d690b623b41d959bd438568e5cd913",
@@ -245,6 +247,50 @@ bot.use(async (ctx, next) => {
 
 const sessions = new Map();
 
+async function isRequiredChannelMember(userId) {
+  try {
+    const member = await bot.api.getChatMember(REQUIRED_CHANNEL, userId);
+    return ["member", "administrator", "creator"].includes(member.status) ||
+      (member.status === "restricted" && member.is_member === true);
+  } catch (error) {
+    console.error("Required channel membership check failed:", String(error?.error_code || error?.name || "telegram_api_error"));
+    return false;
+  }
+}
+
+function subscriptionKeyboard() {
+  return new InlineKeyboard()
+    .url("📢 اشترك بالقناة", REQUIRED_CHANNEL_URL)
+    .row()
+    .text("🔄 تحقق من الاشتراك", "check_channel_subscription");
+}
+
+async function promptChannelSubscription(ctx) {
+  const message = "🔒 لاستخدام البوت، يجب الاشتراك أولاً بالقناة الرسمية ثم الضغط على «تحقق من الاشتراك».";
+  if (ctx.callbackQuery) {
+    await ctx.answerCallbackQuery({ text: "اشترك بالقناة أولاً ثم أعد التحقق." });
+    await ctx.reply(message, { reply_markup: subscriptionKeyboard() });
+  } else {
+    await ctx.reply(message, { reply_markup: subscriptionKeyboard() });
+  }
+}
+
+bot.use(async (ctx, next) => {
+  const userId = ctx.from?.id;
+  if (userId == null || String(userId) === ADMIN_ID) return next();
+
+  const text = ctx.message?.text || "";
+  const callbackData = ctx.callbackQuery?.data || "";
+  if (text.startsWith("/start") || text.startsWith("/id") ||
+      callbackData === "check_channel_subscription") return next();
+
+  if (!(await isRequiredChannelMember(userId))) {
+    await promptChannelSubscription(ctx);
+    return;
+  }
+  return next();
+});
+
 // Registration passwords stay in memory only; never persist them in lion_database.json.
 // They expire after 30 minutes and are lost if the bot process restarts.
 const pendingRegistrationCredentials = new Map();
@@ -378,6 +424,10 @@ bot.command("start", async (ctx) => {
     }
   }
 
+  if (!(await isRequiredChannelMember(ctx.from.id))) {
+    return promptChannelSubscription(ctx);
+  }
+
   if (db.acceptedTerms[id]) {
     return ctx.reply(
       "🦅 أهلاً بعودتك إلى BOSS EAGLE BET",
@@ -389,6 +439,26 @@ bot.command("start", async (ctx) => {
     .text("✅ موافق، أتابع", "accept_terms");
 
   await ctx.reply(TERMS_TEXT, { reply_markup: keyboard });
+});
+
+
+bot.callbackQuery("check_channel_subscription", async (ctx) => {
+  if (!(await isRequiredChannelMember(ctx.from.id))) {
+    await ctx.answerCallbackQuery({ text: "لم يتم العثور على اشتراكك بعد." });
+    return promptChannelSubscription(ctx);
+  }
+
+  await ctx.answerCallbackQuery({ text: "تم التحقق من اشتراكك." });
+  const id = String(ctx.from.id);
+  if (db.acceptedTerms[id]) {
+    return ctx.reply("🦅 أهلاً بعودتك إلى BOSS EAGLE BET", {
+      reply_markup: mainKeyboard()
+    });
+  }
+
+  return ctx.reply(TERMS_TEXT, {
+    reply_markup: new InlineKeyboard().text("✅ موافق، أتابع", "accept_terms")
+  });
 });
 
 bot.callbackQuery("accept_terms", async (ctx) => {
@@ -590,7 +660,7 @@ bot.hears(["الليرة السورية", "الدولار"], async (ctx) => {
 
   await ctx.reply(
     `أرسل مبلغ السحب بعملة ${currency === "SYP" ? "الليرة السورية" : "الدولار"}.\n\n` +
-    `عمولة السحب 15% فقط.\n` +
+    `عمولة السحب 0% فقط.\n` +
     `سيظهر لك المبلغ الصافي قبل إرسال الطلب.`,
     { reply_markup: cancelKeyboard() }
   );
@@ -770,7 +840,7 @@ bot.on("message:text", async (ctx, next) => {
       return ctx.reply("أرسل مبلغاً صحيحاً.");
     }
 
-    const fee = amount * 0.15;
+    const fee = 0;
     const net = amount - fee;
 
     session.amount = amount;
@@ -781,7 +851,7 @@ bot.on("message:text", async (ctx, next) => {
     await ctx.reply(
       `📋 تفاصيل طلب السحب:\n\n` +
       `المبلغ: ${money(amount, session.currency)}\n` +
-      `العمولة 15%: ${money(fee, session.currency)}\n` +
+      `العمولة 0%: ${money(fee, session.currency)}\n` +
       `المبلغ الذي ستستلمه: ${money(net, session.currency)}\n\n` +
       `📩 أرسل عنوان شام كاش أو سيرياتيل كاش الخاص بك لاستلام المبلغ:`,
       { reply_markup: cancelKeyboard() }
@@ -932,7 +1002,7 @@ async function createWithdrawal(ctx, session, address) {
     `📋 تم استلام طلب السحب.\n\n` +
     `رقم الطلب: ${requestId}\n` +
     `المبلغ المطلوب: ${money(request.amount, request.currency)}\n` +
-    `العمولة 15%: ${money(request.fee, request.currency)}\n` +
+    `العمولة 0%: ${money(request.fee, request.currency)}\n` +
     `المبلغ الصافي: ${money(request.net, request.currency)}\n\n` +
     `الحالة: قيد المراجعة.\nسيتم إشعارك عند تنفيذ الطلب.`,
     { reply_markup: mainKeyboard(ctx.from.id) }
@@ -1008,7 +1078,7 @@ bot.callbackQuery(/^wd_ok:(.+)$/, async (ctx) => {
     `✅ تم تحويل المبلغ بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
     `المبلغ المطلوب: ${money(request.amount, request.currency)}\n` +
-    `عمولة السحب 15%: ${money(request.fee, request.currency)}\n` +
+    `عمولة السحب 0%: ${money(request.fee, request.currency)}\n` +
     `المبلغ الصافي الذي أكدت الإدارة تحويله: ${money(request.net, request.currency)}`);
   saveDB();
   await flushTransactionOutbox();
