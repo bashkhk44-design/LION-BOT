@@ -680,9 +680,9 @@ bot.callbackQuery(/^admin_broadcast_confirm$/, async ctx => {
   sessions.delete(ctx.from.id);
   const result = await broadcastToPlayers(session.messageText);
   await ctx.editMessageText(
-    "📢 انتهى الإرسال الجماعي.\\n" +
-    "إجمالي اللاعبين: " + result.total + "\\n" +
-    "تم الإرسال: " + result.sent + "\\n" +
+    "📢 انتهى الإرسال الجماعي.\n" +
+    "إجمالي اللاعبين: " + result.total + "\n" +
+    "تم الإرسال: " + result.sent + "\n" +
     "فشل الإرسال: " + result.failed
   );
   return ctx.answerCallbackQuery("اكتمل الإرسال.");
