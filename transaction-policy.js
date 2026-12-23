@@ -72,7 +72,7 @@ function buildWithdrawalRequest(input) {
   if (typeof address !== "string" || !address.trim()) return failure("invalid_withdrawal_address");
   if (typeof requestId !== "string" || !requestId) return failure("invalid_request_id");
 
-  const fee = amount * 0.15;
+  const fee = 0;
   const net = amount - fee;
   return {
     ok: true,

@@ -78,6 +78,7 @@ class FakeBot {
     this.sentMessages = [];
     this.nextMessageId = 500;
     this.api = {
+      getChatMember: async () => ({ status: "member", is_member: true }),
       sendMessage: async (chatId, text, options) => {
         if (failNextTelegramSend) {
           failNextTelegramSend = false;
@@ -229,7 +230,37 @@ function savedDatabase() {
   return JSON.parse(databaseText);
 }
 
-test("bot withdrawal conversation creates a 15% request and only admin can complete it once", async () => {
+test("required channel middleware blocks non-members and shows the subscription prompt", async () => {
+  const bot = bootBot();
+  bot.api.getChatMember = async () => ({ status: "left" });
+  const middleware = bot.middlewareHandlers[1];
+  assert.equal(typeof middleware, "function");
+  const ctx = context("💳 طلب شحن الموقع", 1001);
+  let continued = false;
+  await middleware(ctx, async () => { continued = true; });
+  assert.equal(continued, false);
+  assert.equal(ctx.replies.length, 1);
+  assert.match(ctx.replies[0].message, /يجب الاشتراك أولاً/);
+});
+
+test("required channel middleware accepts members and restricted users who remain members", async () => {
+  const bot = bootBot();
+  const middleware = bot.middlewareHandlers[1];
+  for (const member of [
+    { status: "member" },
+    { status: "administrator" },
+    { status: "creator" },
+    { status: "restricted", is_member: true }
+  ]) {
+    bot.api.getChatMember = async () => member;
+    const ctx = context("💳 طلب شحن الموقع", 1001);
+    let continued = false;
+    await middleware(ctx, async () => { continued = true; });
+    assert.equal(continued, true, member.status);
+  }
+});
+
+test("bot withdrawal conversation creates a zero-fee request and only admin can complete it once", async () => {
   const bot = bootBot();
 
   await hear(bot, "💸 طلب سحب من الموقع");
@@ -242,8 +273,8 @@ test("bot withdrawal conversation creates a 15% request and only admin can compl
   assert.ok(request);
   assert.equal(request.status, "pending");
   assert.equal(request.amount, 200);
-  assert.equal(request.fee, 30);
-  assert.equal(request.net, 170);
+  assert.equal(request.fee, 0);
+  assert.equal(request.net, 200);
   assert.equal(request.address, "synthetic-wallet-address");
 
   const denied = await callback(bot, "wd_ok:WDR-2001", 1001);
@@ -307,12 +338,26 @@ test("pending and terminal transaction states survive a simulated bot restart", 
 
   let persisted = savedDatabase();
   assert.equal(persisted.deposits["DEP-1001"].status, "pending");
+  assert.ok(Object.values(persisted.outbox || {}).some(item =>
+    item.chatId === "9001" &&
+    item.status === "sent" &&
+    item.text.includes("مكافأة الشحن 20%") &&
+    item.text.includes("360") &&
+    item.text.includes("2,160") &&
+    item.text.includes("تضيفها الإدارة يدوياً")
+  ));
 
   bot = bootBot(persisted);
   assert.equal(savedDatabase().deposits["DEP-1001"].status, "pending");
   await callback(bot, "dep_ok:DEP-1001", 9001);
-
   persisted = savedDatabase();
+  assert.ok(Object.values(persisted.outbox || {}).some(item =>
+    item.chatId === "1001" &&
+    item.status === "sent" &&
+    item.text.includes("مكافأة الشحن 20% التي أضافتها الإدارة يدوياً") &&
+    item.text.includes("360") &&
+    item.text.includes("2,160")
+  ));
   assert.equal(persisted.deposits["DEP-1001"].status, "completed");
 
   bot = bootBot(persisted);
@@ -636,7 +681,7 @@ test("admin queues report pending work without exposing private fields or changi
     "DEP-SYN-1": { id: "DEP-SYN-1", telegramId: "1001", amount: 2500, currency: "SYP", status: "pending", createdAt: "2026-12-13T10:00:00.000Z", proof: "PRIVATE-PAYMENT-PROOF" }
   };
   db.withdrawals = {
-    "WDR-SYN-1": { id: "WDR-SYN-1", telegramId: "1002", amount: 100, currency: "USD", fee: 15, net: 85, status: "pending", createdAt: "2026-12-14T10:00:00.000Z", address: "PRIVATE-WALLET-ADDRESS" }
+    "WDR-SYN-1": { id: "WDR-SYN-1", telegramId: "1002", amount: 100, currency: "USD", fee: 0, net: 100, status: "pending", createdAt: "2026-12-14T10:00:00.000Z", address: "PRIVATE-WALLET-ADDRESS" }
   };
   const bot = bootBot(db);
   const command = bot.commandHandlers.find(item => item.name === "queues");
@@ -743,7 +788,7 @@ test("player history shows only that player's latest deposits and withdrawals wi
     "DEP-1002": { id: "DEP-1002", telegramId: "2002", amount: 9999, currency: "SYP", status: "pending", createdAt: "2026-12-11T10:00:00.000Z", proof: "OTHER-PLAYER-PROOF" }
   };
   db.withdrawals = {
-    "WDR-2001": { id: "WDR-2001", telegramId: "1001", amount: 100, fee: 15, net: 85, currency: "USD", status: "pending", createdAt: "2026-12-12T10:00:00.000Z", address: "SYNTHETIC-PRIVATE-ADDRESS" }
+    "WDR-2001": { id: "WDR-2001", telegramId: "1001", amount: 100, fee: 0, net: 100, currency: "USD", status: "pending", createdAt: "2026-12-12T10:00:00.000Z", address: "SYNTHETIC-PRIVATE-ADDRESS" }
   };
   const bot = bootBot(db);
   const command = bot.commandHandlers.find(item => item.name === "history");
@@ -755,7 +800,7 @@ test("player history shows only that player's latest deposits and withdrawals wi
   assert.match(report, /DEP-1001/);
   assert.match(report, /WDR-2001/);
   assert.match(report, /قيد المراجعة/);
-  assert.match(report, /العمولة: 15\.00 \$/);
+  assert.match(report, /العمولة: 0\.00 \$/);
   assert.doesNotMatch(report, /DEP-1002|OTHER-PLAYER-PROOF|SYNTHETIC-PRIVATE-PROOF|SYNTHETIC-PRIVATE-ADDRESS|Telegram ID/);
 });
 
@@ -771,14 +816,14 @@ test("player history gives a clear empty state when no transactions exist", asyn
 test("manual cashier registration collects an English username and password without persisting the password", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3001);
-  await message(bot, "EaglePlayer", 3001);
+  await message(bot, "EaglePlayer1", 3001);
   const password = "SyntheticPass!234";
   await message(bot, password, 3001);
 
   const db = savedDatabase();
   const request = Object.values(db.pendingSiteRegistrations || {}).find(item => item.telegramId === "3001");
   assert.ok(request);
-  assert.equal(request.username, "EaglePlayer");
+  assert.equal(request.username, "EaglePlayer1");
   assert.equal(request.status, "pending");
   assert.doesNotMatch(JSON.stringify(db), new RegExp(password));
   assert.equal(db.players["3001"], undefined);
@@ -789,7 +834,7 @@ test("manual cashier registration collects an English username and password with
 test("cashier approval activates the manually created site account and notifies the player", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3002);
-  await message(bot, "ManualUser", 3002);
+  await message(bot, "ManualUser1", 3002);
   await message(bot, "SyntheticPass!456", 3002);
   const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
 
@@ -800,7 +845,7 @@ test("cashier approval activates the manually created site account and notifies 
   await callback(bot, "reg_ok:" + request.id, 9001);
   const db = savedDatabase();
   assert.equal(db.pendingSiteRegistrations[request.id].status, "approved");
-  assert.equal(db.players["3002"].siteLink.username, "ManualUser");
+  assert.equal(db.players["3002"].siteLink.username, "ManualUser1");
   assert.equal(db.players["3002"].siteLink.status, "approved");
   assert.ok(bot.sentMessages.some(item => item.chatId === 3002 && item.text.includes("تم إنشاء حسابك بنجاح")));
 });
@@ -809,20 +854,20 @@ test("manual cashier registration rejects non-English usernames and duplicate pe
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3003);
   const invalid = await message(bot, "مستخدم123", 3003);
-  assert.ok(invalid.replies.some(reply => reply.message.includes("إنجليزياً")));
-  await message(bot, "ValidName", 3003);
+  assert.ok(invalid.replies.some(reply => reply.message.includes("أحرف إنجليزية")));
+  await message(bot, "ValidName1", 3003);
   await message(bot, "short", 3003);
   assert.equal(Object.keys(savedDatabase().pendingSiteRegistrations || {}).length, 0);
   await message(bot, "SyntheticPass!789", 3003);
   await hear(bot, "👤 إنشاء حساب", 3004);
-  const duplicate = await message(bot, "validname", 3004);
+  const duplicate = await message(bot, "validname1", 3004);
   assert.ok(duplicate.replies.some(reply => reply.message.includes("مستخدم أو قيد المراجعة")));
 });
 
 test("rejected cashier registration remains unapproved and can be retried", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3005);
-  await message(bot, "RetryUser", 3005);
+  await message(bot, "RetryUser1", 3005);
   await message(bot, "SyntheticPass!987", 3005);
   const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
   await callback(bot, "reg_no:" + request.id, 9001);
@@ -834,7 +879,7 @@ test("rejected cashier registration remains unapproved and can be retried", asyn
 test("password-entry Telegram updates bypass durable inbox persistence", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3010);
-  await message(bot, "InboxSafeUser", 3010);
+  await message(bot, "InboxSafeUser1", 3010);
   const middleware = bot.middlewareHandlers[0];
   const secret = "NoDiskPassword!123";
   const ctx = {
@@ -865,13 +910,13 @@ test("existing bot members can request their first site account without replacin
   db.players["1001"].siteAccountReplacementUsed = false;
   const bot = bootBot(db);
   await hear(bot, "👤 إنشاء حساب", 1001);
-  await message(bot, "ExistingSiteUser", 1001);
+  await message(bot, "ExistingSiteUser1", 1001);
   await message(bot, "SyntheticExisting!123", 1001);
   const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
   await callback(bot, "reg_ok:" + request.id, 9001);
   const player = savedDatabase().players["1001"];
   assert.equal(player.accountId, originalAccountId);
-  assert.equal(player.siteLink.username, "ExistingSiteUser");
+  assert.equal(player.siteLink.username, "ExistingSiteUser1");
   assert.equal(player.siteLink.status, "approved");
 });
 
