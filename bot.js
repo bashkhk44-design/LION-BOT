@@ -936,6 +936,9 @@ async function createDeposit(ctx, session, proof) {
     `اللاعب: ${player.username}\n` +
     `الطريقة: ${method.name}\n` +
     `المبلغ: ${money(session.amount, method.currency)}\n` +
+    `مكافأة الشحن 20%: ${money(session.amount * 0.2, method.currency)}\n` +
+    `الإجمالي المطلوب إضافته يدوياً على الموقع: ${money(session.amount * 1.2, method.currency)}\n` +
+    `تنبيه: لا تُضاف المكافأة تلقائياً؛ تضيفها الإدارة يدوياً بعد المراجعة.\n` +
     `الإثبات: ${result.request.proof}`;
   queueTransactionNotification(ADMIN_ID, adminText, { reply_markup: keyboard }, id);
   saveDB();
@@ -1026,7 +1029,9 @@ bot.callbackQuery(/^dep_ok:(.+)$/, async (ctx) => {
   queueTransactionNotification(request.telegramId,
     `✅ تم تأكيد الشحن بنجاح!\n\n` +
     `رقم الطلب: ${request.id}\n` +
-    `المبلغ الذي أكدت الإدارة شحنه على الموقع: ${money(request.amount, request.currency)}`);
+    `المبلغ الأساسي: ${money(request.amount, request.currency)}\n` +
+    `مكافأة الشحن 20% التي أضافتها الإدارة يدوياً: ${money(request.amount * 0.2, request.currency)}\n` +
+    `الإجمالي بعد المكافأة: ${money(request.amount * 1.2, request.currency)}`);
   saveDB();
   await flushTransactionOutbox();
 
