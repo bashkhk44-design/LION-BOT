@@ -671,6 +671,31 @@ async function broadcastToPlayers(messageText) {
   return { total: playerIds.length, sent, failed };
 }
 
+bot.callbackQuery(/^admin_broadcast_confirm$/, async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const session = sessions.get(ctx.from.id);
+  if (session?.step !== "admin_broadcast_confirm" || typeof session.messageText !== "string") {
+    return ctx.answerCallbackQuery("لا توجد رسالة جاهزة للإرسال.");
+  }
+  sessions.delete(ctx.from.id);
+  const result = await broadcastToPlayers(session.messageText);
+  await ctx.editMessageText(
+    "📢 انتهى الإرسال الجماعي.\\n" +
+    "إجمالي اللاعبين: " + result.total + "\\n" +
+    "تم الإرسال: " + result.sent + "\\n" +
+    "فشل الإرسال: " + result.failed
+  );
+  return ctx.answerCallbackQuery("اكتمل الإرسال.");
+});
+
+bot.callbackQuery(/^admin_broadcast_cancel$/, async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
+  const session = sessions.get(ctx.from.id);
+  if (session?.step === "admin_broadcast_confirm") sessions.delete(ctx.from.id);
+  await ctx.editMessageText("تم إلغاء الرسالة الجماعية.");
+  return ctx.answerCallbackQuery("تم الإلغاء.");
+});
+
 // ================= USER MESSAGES =================
 
 bot.on("message:text", async (ctx, next) => {
@@ -683,20 +708,15 @@ bot.on("message:text", async (ctx, next) => {
 
   if (session.step === "admin_broadcast_message") {
     if (!isAdmin(ctx)) {
-      sessions.delete(ctx.from.id);
-      return ctx.reply("غير مصرح.");
-    }
-    if (!value || value.length > 4000) {
-      return ctx.reply("الرسالة يجب أن تكون بين حرف واحد و4000 حرف. أعد إرسالها أو اكتب «إلغاء».");
-    }
-    sessions.delete(ctx.from.id);
-    const result = await broadcastToPlayers(value);
+      session.step = "admin_broadcast_confirm";
+    session.messageText = value;
+    const keyboard = new InlineKeyboard()
+      .text("📤 تأكيد الإرسال", "admin_broadcast_confirm")
+      .text("❌ إلغاء", "admin_broadcast_cancel");
     return ctx.reply(
-      "📢 انتهى الإرسال الجماعي.\n" +
-      "إجمالي اللاعبين: " + result.total + "\n" +
-      "تم الإرسال: " + result.sent + "\n" +
-      "فشل الإرسال: " + result.failed,
-      { reply_markup: new Keyboard().text("📢 إرسال رسالة للاعبين").resized() }
+      "👁️ معاينة الرسالة قبل الإرسال:\\n\\n" + value +
+      "\\n\\nسيتم إرسالها إلى " + Object.keys(db.players || {}).length + " لاعب. هل تؤكد؟",
+      { reply_markup: keyboard }
     );
   }
 
