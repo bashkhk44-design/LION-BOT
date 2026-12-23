@@ -230,6 +230,36 @@ function savedDatabase() {
   return JSON.parse(databaseText);
 }
 
+test("required channel middleware blocks non-members and shows the subscription prompt", async () => {
+  const bot = bootBot();
+  bot.api.getChatMember = async () => ({ status: "left" });
+  const middleware = bot.middlewareHandlers[1];
+  assert.equal(typeof middleware, "function");
+  const ctx = context("💳 طلب شحن الموقع", 1001);
+  let continued = false;
+  await middleware(ctx, async () => { continued = true; });
+  assert.equal(continued, false);
+  assert.equal(ctx.replies.length, 1);
+  assert.match(ctx.replies[0].message, /يجب الاشتراك أولاً/);
+});
+
+test("required channel middleware accepts members and restricted users who remain members", async () => {
+  const bot = bootBot();
+  const middleware = bot.middlewareHandlers[1];
+  for (const member of [
+    { status: "member" },
+    { status: "administrator" },
+    { status: "creator" },
+    { status: "restricted", is_member: true }
+  ]) {
+    bot.api.getChatMember = async () => member;
+    const ctx = context("💳 طلب شحن الموقع", 1001);
+    let continued = false;
+    await middleware(ctx, async () => { continued = true; });
+    assert.equal(continued, true, member.status);
+  }
+});
+
 test("bot withdrawal conversation creates a zero-fee request and only admin can complete it once", async () => {
   const bot = bootBot();
 
