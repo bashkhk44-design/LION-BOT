@@ -245,6 +245,11 @@ bot.use(async (ctx, next) => {
 
 const sessions = new Map();
 
+// Registration passwords stay in memory only; never persist them in lion_database.json.
+// They expire after 30 minutes and are lost if the bot process restarts.
+const pendingRegistrationCredentials = new Map();
+const REGISTRATION_CREDENTIAL_TTL_MS = 30 * 60 * 1000;
+
 const METHODS = {
   sham_syp: {
     name: "شام كاش - ليرة سورية",
@@ -267,17 +272,15 @@ const METHODS = {
 
 function mainKeyboard() {
   return new Keyboard()
-    .text("👤 إنشاء حساب").row()
-    .text("💸 سحب من الحساب").row()
-    .text("💳 شحن الحساب").row()
-    .text("🌐 الموقع").resized();
+    .text("👤 إنشاء حساب").text("💸 سحب من الحساب").row()
+    .text("💳 شحن الحساب").text("🌐 الموقع")
+    .resized();
 }
 
 function paymentKeyboard() {
   return new Keyboard()
     .text("شام كاش - ليرة").text("شام كاش - دولار").row()
-    .text("سيرياتيل كاش").row()
-    .text("🏠 القائمة الرئيسية")
+    .text("سيرياتيل كاش").text("🏠 القائمة الرئيسية")
     .resized();
 }
 
@@ -494,7 +497,7 @@ bot.hears("🗑️ حذف ارتباط الموقع", async ctx => {
   if (!sitePolicy.canDeleteSiteAccount(player)) return ctx.reply("حذف الارتباط متاح للحساب الأول المعتمد فقط ولمرة واحدة.");
   if (hasPendingRequests(id)) return ctx.reply("لا يمكن حذف ارتباط الموقع لوجود طلب شحن أو سحب قيد المراجعة.");
   sessions.set(ctx.from.id, { step: "delete_site_link_confirm" });
-  const kb = new Keyboard().text("✅ تأكيد حذف ارتباط الموقع").row().text("❌ إلغاء الحذف").resized();
+  const kb = new Keyboard().text("✅ تأكيد حذف ارتباط الموقع").text("❌ إلغاء الحذف").resized();
   return ctx.reply("سيتم إلغاء ارتباط حساب الموقع فقط، مع الاحتفاظ بحساب البوت ورقم العضوية وسجل الطلبات والدعم والدعوات واسم الحساب السابق. ستتاح فرصة ربط حساب بديل واحدة فقط. هل تريد المتابعة؟", { reply_markup: kb });
 });
 
@@ -702,6 +705,12 @@ bot.on("message:text", async (ctx, next) => {
     db.pendingSiteRegistrations = db.pendingSiteRegistrations || {};
     const requestId = "REG-" + Date.now() + "-" + id;
     db.pendingSiteRegistrations[requestId] = { id: requestId, telegramId: id, username: session.username, status: "pending", createdAt: new Date().toISOString() };
+    pendingRegistrationCredentials.set(requestId, {
+      password: value,
+      expiresAt: Date.now() + REGISTRATION_CREDENTIAL_TTL_MS
+    });
+    const credentialTimer = setTimeout(() => pendingRegistrationCredentials.delete(requestId), REGISTRATION_CREDENTIAL_TTL_MS);
+    if (typeof credentialTimer.unref === "function") credentialTimer.unref();
     saveDB();
     sessions.delete(ctx.from.id);
     const keyboard = new InlineKeyboard().text("✅ تم إنشاء الحساب على الكاشيرة", "reg_ok:" + requestId).text("❌ رفض الطلب", "reg_no:" + requestId);
@@ -1040,6 +1049,11 @@ bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
   const requestId = ctx.match[1];
   const request = db.pendingSiteRegistrations?.[requestId];
   if (!request || request.status !== "pending") return ctx.answerCallbackQuery("طلب التسجيل غير متاح أو تمت معالجته.");
+  const credential = pendingRegistrationCredentials.get(requestId);
+  if (!credential || credential.expiresAt <= Date.now()) {
+    pendingRegistrationCredentials.delete(requestId);
+    return ctx.answerCallbackQuery("انتهت صلاحية كلمة المرور المؤقتة. اطلب من اللاعب إعادة التسجيل.");
+  }
   const existingPlayer = db.players[String(request.telegramId)] || null;
   if (existingPlayer?.siteLink?.status === "approved") return ctx.answerCallbackQuery("يوجد حساب موقع معتمد لهذا اللاعب بالفعل.");
   if (existingPlayer && !sitePolicy.canRequestSiteAccount(existingPlayer)) return ctx.answerCallbackQuery("لا توجد فرصة متاحة لإنشاء حساب إضافي.");
@@ -1057,18 +1071,27 @@ bot.callbackQuery(/^reg_ok:(.+)$/, async ctx => {
   const approval = sitePolicy.approveSiteAccount(player, ctx.from.id);
   if (!approval.ok) return ctx.answerCallbackQuery("لا توجد فرصة متاحة لاعتماد حساب إضافي.");
   delete db.pendingInvites[String(request.telegramId)];
+  await bot.api.sendMessage(
+    Number(request.telegramId),
+    "✅ تم إنشاء حسابك بنجاح على الموقع واعتماده.\nاسم المستخدم: " + request.username +
+      "\nكلمة المرور: " + credential.password +
+      "\n\nاحتفظ ببيانات الدخول ولا تشاركها مع أي شخص.",
+    { reply_markup: mainKeyboard() }
+  );
   request.status = "approved"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
+  pendingRegistrationCredentials.delete(requestId);
   recordAdminDecision("cashier_registration", request.id, "approved", ctx.from.id, request.reviewedAt);
   saveDB();
-  await bot.api.sendMessage(Number(request.telegramId), "✅ تم إنشاء حسابك بنجاح على الموقع واعتماده.\nاسم المستخدم: " + request.username, { reply_markup: mainKeyboard() });
   await ctx.editMessageText("✅ تم اعتماد التسجيل بعد إنشاء الحساب يدوياً على الكاشيرة.\nاسم المستخدم: " + request.username + "\nرقم حساب البوت: " + player.accountId);
-  return ctx.answerCallbackQuery("تم اعتماد الحساب.");
+  return ctx.answerCallbackQuery("تم اعتماد الحساب وإرسال بيانات الدخول للاعب.");
 });
 
 bot.callbackQuery(/^reg_no:(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCallbackQuery("غير مصرح.");
-  const request = db.pendingSiteRegistrations?.[ctx.match[1]];
+  const requestId = ctx.match[1];
+  const request = db.pendingSiteRegistrations?.[requestId];
   if (!request || request.status !== "pending") return ctx.answerCallbackQuery("طلب التسجيل غير متاح.");
+  pendingRegistrationCredentials.delete(requestId);
   request.status = "rejected"; request.reviewedAt = new Date().toISOString(); request.reviewedBy = String(ctx.from.id);
   recordAdminDecision("cashier_registration", request.id, "rejected", ctx.from.id, request.reviewedAt);
   saveDB();
