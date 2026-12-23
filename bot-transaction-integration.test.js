@@ -950,7 +950,9 @@ test("admin broadcast previews first, requires confirmation, and reports per-pla
   const deniedStart = await callback(bot, "admin_broadcast_start", 1001);
   assert.ok(deniedStart.answers.includes("غير مصرح."));
 
-  await callback(bot, "admin_broadcast_start", 9001);
+  const broadcastCommand = bot.commandHandlers.find(entry => entry.name === "broadcast");
+  assert.ok(broadcastCommand);
+  await broadcastCommand.handler(context("/broadcast", 9001));
   const draft = await message(bot, "📣 إعلان تجريبي لجميع اللاعبين", 9001);
   assert.match(draft.replies[0].message, /معاينة الرسالة الجماعية/);
   assert.match(draft.replies[0].message, /إعلان تجريبي لجميع اللاعبين/);
