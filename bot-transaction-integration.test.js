@@ -78,6 +78,7 @@ class FakeBot {
     this.sentMessages = [];
     this.nextMessageId = 500;
     this.api = {
+      getChatMember: async () => ({ status: "member", is_member: true }),
       sendMessage: async (chatId, text, options) => {
         if (failNextTelegramSend) {
           failNextTelegramSend = false;
@@ -229,7 +230,7 @@ function savedDatabase() {
   return JSON.parse(databaseText);
 }
 
-test("bot withdrawal conversation creates a 15% request and only admin can complete it once", async () => {
+test("bot withdrawal conversation creates a zero-fee request and only admin can complete it once", async () => {
   const bot = bootBot();
 
   await hear(bot, "💸 طلب سحب من الموقع");
@@ -242,8 +243,8 @@ test("bot withdrawal conversation creates a 15% request and only admin can compl
   assert.ok(request);
   assert.equal(request.status, "pending");
   assert.equal(request.amount, 200);
-  assert.equal(request.fee, 30);
-  assert.equal(request.net, 170);
+  assert.equal(request.fee, 0);
+  assert.equal(request.net, 200);
   assert.equal(request.address, "synthetic-wallet-address");
 
   const denied = await callback(bot, "wd_ok:WDR-2001", 1001);
@@ -636,7 +637,7 @@ test("admin queues report pending work without exposing private fields or changi
     "DEP-SYN-1": { id: "DEP-SYN-1", telegramId: "1001", amount: 2500, currency: "SYP", status: "pending", createdAt: "2026-12-13T10:00:00.000Z", proof: "PRIVATE-PAYMENT-PROOF" }
   };
   db.withdrawals = {
-    "WDR-SYN-1": { id: "WDR-SYN-1", telegramId: "1002", amount: 100, currency: "USD", fee: 15, net: 85, status: "pending", createdAt: "2026-12-14T10:00:00.000Z", address: "PRIVATE-WALLET-ADDRESS" }
+    "WDR-SYN-1": { id: "WDR-SYN-1", telegramId: "1002", amount: 100, currency: "USD", fee: 0, net: 100, status: "pending", createdAt: "2026-12-14T10:00:00.000Z", address: "PRIVATE-WALLET-ADDRESS" }
   };
   const bot = bootBot(db);
   const command = bot.commandHandlers.find(item => item.name === "queues");
