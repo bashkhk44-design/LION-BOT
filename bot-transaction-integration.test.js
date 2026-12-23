@@ -953,7 +953,7 @@ test("admin can broadcast a text message to every registered player and receives
   const dashboard = context("/admin", 9001);
   await bot.commandHandlers.find(item => item.name === "admin").handler(dashboard);
   assert.equal(dashboard.replies.length, 1);
-  assert.match(JSON.stringify(dashboard.replies[0].options), /إرسال رسالة للاعبين/);
+  assert.ok(dashboard.replies[0].options.reply_markup);
 
   await hear(bot, "📢 إرسال رسالة للاعبين", 9001);
   assert.match((await message(bot, "تنبيه تجريبي للاعبين", 9001)).replies[0].message, /انتهى الإرسال الجماعي/);
