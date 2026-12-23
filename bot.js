@@ -708,14 +708,20 @@ bot.on("message:text", async (ctx, next) => {
 
   if (session.step === "admin_broadcast_message") {
     if (!isAdmin(ctx)) {
-      session.step = "admin_broadcast_confirm";
+      sessions.delete(ctx.from.id);
+      return ctx.reply("غير مصرح.");
+    }
+    if (!value || value.length > 4000) {
+      return ctx.reply("الرسالة يجب أن تكون بين حرف واحد و4000 حرف. أعد إرسالها أو اكتب «إلغاء».");
+    }
+    session.step = "admin_broadcast_confirm";
     session.messageText = value;
     const keyboard = new InlineKeyboard()
       .text("📤 تأكيد الإرسال", "admin_broadcast_confirm")
       .text("❌ إلغاء", "admin_broadcast_cancel");
     return ctx.reply(
-      "👁️ معاينة الرسالة قبل الإرسال:\\n\\n" + value +
-      "\\n\\nسيتم إرسالها إلى " + Object.keys(db.players || {}).length + " لاعب. هل تؤكد؟",
+      "👁️ معاينة الرسالة قبل الإرسال:\n\n" + value +
+      "\n\nسيتم إرسالها إلى " + Object.keys(db.players || {}).length + " لاعب. هل تؤكد؟",
       { reply_markup: keyboard }
     );
   }
