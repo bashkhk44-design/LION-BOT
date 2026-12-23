@@ -956,7 +956,11 @@ test("admin can broadcast a text message to every registered player and receives
   assert.ok(dashboard.replies[0].options.reply_markup);
 
   await hear(bot, "📢 إرسال رسالة للاعبين", 9001);
-  assert.match((await message(bot, "تنبيه تجريبي للاعبين", 9001)).replies[0].message, /انتهى الإرسال الجماعي/);
+  const preview = await message(bot, "تنبيه تجريبي للاعبين", 9001);
+  assert.match(preview.replies[0].message, /معاينة الرسالة/);
+  assert.equal(bot.sentMessages.length, 0);
+  const confirmation = await callback(bot, "admin_broadcast_confirm", 9001);
+  assert.match(confirmation.edits[0], /انتهى الإرسال الجماعي/);
 
   const deliveries = bot.sentMessages.filter(item => item.text === "تنبيه تجريبي للاعبين");
   assert.deepEqual(deliveries.map(item => item.chatId), [1001, 1002]);
@@ -966,11 +970,12 @@ test("admin can broadcast a text message to every registered player and receives
 test("admin broadcast reports individual delivery failures and continues to later players", async () => {
   const bot = bootBot();
   await hear(bot, "📢 إرسال رسالة للاعبين", 9001);
+  await message(bot, "إعلان تجريبي", 9001);
   failNextTelegramSend = true;
-  const result = await message(bot, "إعلان تجريبي", 9001);
-  assert.match(result.replies[0].message, /إجمالي اللاعبين: 2/);
-  assert.match(result.replies[0].message, /تم الإرسال: 1/);
-  assert.match(result.replies[0].message, /فشل الإرسال: 1/);
+  const result = await callback(bot, "admin_broadcast_confirm", 9001);
+  assert.match(result.edits[0], /إجمالي اللاعبين: 2/);
+  assert.match(result.edits[0], /تم الإرسال: 1/);
+  assert.match(result.edits[0], /فشل الإرسال: 1/);
   assert.equal(bot.sentMessages.filter(item => item.text === "إعلان تجريبي").length, 1);
   assert.equal(bot.sentMessages.find(item => item.text === "إعلان تجريبي").chatId, 1002);
 });
@@ -979,5 +984,14 @@ test("non-admin cannot start or execute a player broadcast", async () => {
   const bot = bootBot();
   const denied = await hear(bot, "📢 إرسال رسالة للاعبين", 1001);
   assert.equal(denied.replies.length, 0);
+  assert.equal(bot.sentMessages.length, 0);
+});
+
+test("admin can cancel a broadcast preview without sending it", async () => {
+  const bot = bootBot();
+  await hear(bot, "📢 إرسال رسالة للاعبين", 9001);
+  await message(bot, "رسالة لن يتم إرسالها", 9001);
+  const cancelled = await callback(bot, "admin_broadcast_cancel", 9001);
+  assert.match(cancelled.edits[0], /تم إلغاء الرسالة/);
   assert.equal(bot.sentMessages.length, 0);
 });
