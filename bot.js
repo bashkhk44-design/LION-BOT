@@ -272,17 +272,15 @@ const METHODS = {
 
 function mainKeyboard() {
   return new Keyboard()
-    .text("👤 إنشاء حساب").row()
-    .text("💸 سحب من الحساب").row()
-    .text("💳 شحن الحساب").row()
-    .text("🌐 الموقع").resized();
+    .text("👤 إنشاء حساب").text("💸 سحب من الحساب").row()
+    .text("💳 شحن الحساب").text("🌐 الموقع")
+    .resized();
 }
 
 function paymentKeyboard() {
   return new Keyboard()
     .text("شام كاش - ليرة").text("شام كاش - دولار").row()
-    .text("سيرياتيل كاش").row()
-    .text("🏠 القائمة الرئيسية")
+    .text("سيرياتيل كاش").text("🏠 القائمة الرئيسية")
     .resized();
 }
 
@@ -499,7 +497,7 @@ bot.hears("🗑️ حذف ارتباط الموقع", async ctx => {
   if (!sitePolicy.canDeleteSiteAccount(player)) return ctx.reply("حذف الارتباط متاح للحساب الأول المعتمد فقط ولمرة واحدة.");
   if (hasPendingRequests(id)) return ctx.reply("لا يمكن حذف ارتباط الموقع لوجود طلب شحن أو سحب قيد المراجعة.");
   sessions.set(ctx.from.id, { step: "delete_site_link_confirm" });
-  const kb = new Keyboard().text("✅ تأكيد حذف ارتباط الموقع").row().text("❌ إلغاء الحذف").resized();
+  const kb = new Keyboard().text("✅ تأكيد حذف ارتباط الموقع").text("❌ إلغاء الحذف").resized();
   return ctx.reply("سيتم إلغاء ارتباط حساب الموقع فقط، مع الاحتفاظ بحساب البوت ورقم العضوية وسجل الطلبات والدعم والدعوات واسم الحساب السابق. ستتاح فرصة ربط حساب بديل واحدة فقط. هل تريد المتابعة؟", { reply_markup: kb });
 });
 
