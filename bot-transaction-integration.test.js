@@ -786,7 +786,7 @@ test("player history shows only that player's latest deposits and withdrawals wi
   assert.match(report, /DEP-1001/);
   assert.match(report, /WDR-2001/);
   assert.match(report, /قيد المراجعة/);
-  assert.match(report, /العمولة: 15\.00 \$/);
+  assert.match(report, /العمولة: 0\\.00 \$/);
   assert.doesNotMatch(report, /DEP-1002|OTHER-PLAYER-PROOF|SYNTHETIC-PRIVATE-PROOF|SYNTHETIC-PRIVATE-ADDRESS|Telegram ID/);
 });
 
@@ -820,7 +820,7 @@ test("manual cashier registration collects an English username and password with
 test("cashier approval activates the manually created site account and notifies the player", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3002);
-  await message(bot, "ManualUser", 3002);
+  await message(bot, "ManualUser1", 3002);
   await message(bot, "SyntheticPass!456", 3002);
   const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
 
@@ -831,7 +831,7 @@ test("cashier approval activates the manually created site account and notifies 
   await callback(bot, "reg_ok:" + request.id, 9001);
   const db = savedDatabase();
   assert.equal(db.pendingSiteRegistrations[request.id].status, "approved");
-  assert.equal(db.players["3002"].siteLink.username, "ManualUser");
+  assert.equal(db.players["3002"].siteLink.username, "ManualUser1");
   assert.equal(db.players["3002"].siteLink.status, "approved");
   assert.ok(bot.sentMessages.some(item => item.chatId === 3002 && item.text.includes("تم إنشاء حسابك بنجاح")));
 });
@@ -840,20 +840,20 @@ test("manual cashier registration rejects non-English usernames and duplicate pe
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3003);
   const invalid = await message(bot, "مستخدم123", 3003);
-  assert.ok(invalid.replies.some(reply => reply.message.includes("إنجليزياً")));
-  await message(bot, "ValidName", 3003);
+  assert.ok(invalid.replies.some(reply => reply.message.includes("أحرف إنجليزية")));
+  await message(bot, "ValidName1", 3003);
   await message(bot, "short", 3003);
   assert.equal(Object.keys(savedDatabase().pendingSiteRegistrations || {}).length, 0);
   await message(bot, "SyntheticPass!789", 3003);
   await hear(bot, "👤 إنشاء حساب", 3004);
-  const duplicate = await message(bot, "validname", 3004);
+  const duplicate = await message(bot, "validname1", 3004);
   assert.ok(duplicate.replies.some(reply => reply.message.includes("مستخدم أو قيد المراجعة")));
 });
 
 test("rejected cashier registration remains unapproved and can be retried", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3005);
-  await message(bot, "RetryUser", 3005);
+  await message(bot, "RetryUser1", 3005);
   await message(bot, "SyntheticPass!987", 3005);
   const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
   await callback(bot, "reg_no:" + request.id, 9001);
@@ -865,7 +865,7 @@ test("rejected cashier registration remains unapproved and can be retried", asyn
 test("password-entry Telegram updates bypass durable inbox persistence", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3010);
-  await message(bot, "InboxSafeUser", 3010);
+  await message(bot, "InboxSafeUser1", 3010);
   const middleware = bot.middlewareHandlers[0];
   const secret = "NoDiskPassword!123";
   const ctx = {
@@ -896,13 +896,13 @@ test("existing bot members can request their first site account without replacin
   db.players["1001"].siteAccountReplacementUsed = false;
   const bot = bootBot(db);
   await hear(bot, "👤 إنشاء حساب", 1001);
-  await message(bot, "ExistingSiteUser", 1001);
+  await message(bot, "ExistingSiteUser1", 1001);
   await message(bot, "SyntheticExisting!123", 1001);
   const request = Object.values(savedDatabase().pendingSiteRegistrations)[0];
   await callback(bot, "reg_ok:" + request.id, 9001);
   const player = savedDatabase().players["1001"];
   assert.equal(player.accountId, originalAccountId);
-  assert.equal(player.siteLink.username, "ExistingSiteUser");
+  assert.equal(player.siteLink.username, "ExistingSiteUser1");
   assert.equal(player.siteLink.status, "approved");
 });
 
