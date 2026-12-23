@@ -17,7 +17,7 @@ test("main keyboard gates website actions and exposes only first-link deletion",
   assert.match(source, /حذف ارتباط الموقع/);
 });
 
-test("website username entry rechecks opportunity and validates English-only names", () => {
+test("website username entry rechecks opportunity and validates alphanumeric names", () => {
   assert.match(source, /if \(!sitePolicy\.canRequestSiteAccount\(player\)\)/);
   assert.match(source, /sitePolicy\.validSiteUsername\(value\)/);
   assert.match(source, /status: "pending"/);
