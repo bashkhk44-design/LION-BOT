@@ -802,14 +802,14 @@ test("player history gives a clear empty state when no transactions exist", asyn
 test("manual cashier registration collects an English username and password without persisting the password", async () => {
   const bot = bootBot();
   await hear(bot, "👤 إنشاء حساب", 3001);
-  await message(bot, "EaglePlayer", 3001);
+  await message(bot, "EaglePlayer1", 3001);
   const password = "SyntheticPass!234";
   await message(bot, password, 3001);
 
   const db = savedDatabase();
   const request = Object.values(db.pendingSiteRegistrations || {}).find(item => item.telegramId === "3001");
   assert.ok(request);
-  assert.equal(request.username, "EaglePlayer");
+  assert.equal(request.username, "EaglePlayer1");
   assert.equal(request.status, "pending");
   assert.doesNotMatch(JSON.stringify(db), new RegExp(password));
   assert.equal(db.players["3001"], undefined);
