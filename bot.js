@@ -267,12 +267,7 @@ function subscriptionKeyboard() {
 
 async function promptChannelSubscription(ctx) {
   const message = "🔒 لاستخدام البوت، يجب الاشتراك أولاً بالقناة الرسمية ثم الضغط على «تحقق من الاشتراك».";
-  if (ctx.callbackQuery) {
-    await ctx.answerCallbackQuery({ text: "اشترك بالقناة أولاً ثم أعد التحقق." });
-    await ctx.reply(message, { reply_markup: subscriptionKeyboard() });
-  } else {
-    await ctx.reply(message, { reply_markup: subscriptionKeyboard() });
-  }
+  await ctx.reply(message, { reply_markup: subscriptionKeyboard() });
 }
 
 bot.use(async (ctx, next) => {
@@ -285,6 +280,7 @@ bot.use(async (ctx, next) => {
       callbackData === "check_channel_subscription") return next();
 
   if (!(await isRequiredChannelMember(userId))) {
+    if (ctx.callbackQuery) await ctx.answerCallbackQuery({ text: "اشترك بالقناة أولاً ثم أعد التحقق." });
     await promptChannelSubscription(ctx);
     return;
   }
